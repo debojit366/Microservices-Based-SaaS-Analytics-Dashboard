@@ -1,225 +1,387 @@
-# 📊 Microservices-Based SaaS Analytics Dashboard
+📊 Microservices-Based SaaS Analytics Dashboard
 
-A microservices-based analytics platform for SaaS products. Incoming events are ingested through a dedicated service, queued for asynchronous processing via RabbitMQ, aggregated and persisted by a worker service, and served to a React dashboard through a dedicated reporting API — all backed by MongoDB and Redis, and orchestrated with Docker Compose.
+A microservices-based analytics platform for SaaS applications. It accepts analytics events through an API-key protected ingestion service, rate-limits requests with Redis, processes events asynchronously with RabbitMQ, stores data in MongoDB, and serves analytics to a React dashboard through a JWT-protected reporting service.
 
----
+Architecture
 
-## 🏗️ Architecture
+SaaS Client
+    │
+    │ x-api-key
+    ▼
+Ingestion Service
+    │
+    ├── Redis → API-key cache + rate limiting
+    │
+    ▼
+RabbitMQ
+    │
+    ▼
+Analytics Worker
+    │
+    ├── MongoDB → raw events + daily aggregations
+    └── Redis → recent events cache
 
-```
-                    ┌──────────────────────────┐
-                    │    analytics-dashboard    │  :5173  (React + Vite)
-                    └─────────────┬─────────────┘
-                        │ signup/login          │ fetch reports
-                        ▼                       ▼
-            ┌───────────────────┐   ┌───────────────────┐
-            │    auth-service    │   │   report-service   │
-            │  :5003 (JWT + API  │   │  :5004 (reports &  │
-            │   key management)  │   │   chart data API)  │
-            └─────────┬──────────┘   └─────────┬──────────┘
-                      │                         │
-                      │        ┌────────────────┘
-                      ▼        ▼
-            ┌────────────────────────┐
-            │   ingestion-service     │  :5001
-            │ (receives & validates   │
-            │  incoming analytics     │
-            │  events via API key)    │
-            └────────────┬────────────┘
-                          │ publishes events
-                          ▼
-                ┌───────────────────┐
-                │     RabbitMQ       │  :5672 (broker)
-                │   (message queue)  │  :15672 (mgmt UI)
-                └─────────┬──────────┘
-                          │ consumes events
-                          ▼
-            ┌────────────────────────┐
-            │    analytics-service    │
-            │ (worker: consumes queue,│
-            │  aggregates & persists) │
-            └──────┬────────────┬─────┘
-                   ▼            ▼
-          ┌──────────────┐ ┌──────────┐
-          │   MongoDB    │ │  Redis   │
-          │  :27017      │ │  :6379   │
-          │ (persistence)│ │ (caching/│
-          │              │ │  rate    │
-          │              │ │  limiting)│
-          └──────────────┘ └──────────┘
-```
+User Dashboard
+    │
+    │ JWT
+    ▼
+Report Service
+    │
+    ├── Redis
+    └── MongoDB fallback
+    │
+    ▼
+React + Vite Dashboard
 
----
+Services
 
-## 🧩 Services
+Service
 
-| Service | Description | Port |
-|---|---|---|
-| **analytics-dashboard** | React (Vite) frontend for signup/login and viewing analytics reports/charts | 5173 |
-| **auth-service** | Handles signup, login, JWT access/refresh tokens, and issues per-user API keys | 5003 |
-| **ingestion-service** | Receives incoming analytics events (authenticated via API key), rate-limits, and publishes them to RabbitMQ | 5001 |
-| **analytics-service** | Background worker that consumes queued events, writes raw events + daily aggregations to MongoDB, and warms the Redis cache | — (no HTTP API) |
-| **report-service** | Authenticated (JWT) API that serves summary stats, chart data, and recent events for the dashboard | 5004 |
-| **MongoDB** | Primary data store (`analytics_db`) shared across services | 27017 (exposed on host as 27018) |
-| **RabbitMQ** | Message broker connecting ingestion → analytics-service (includes management UI) | 5672, 15672 |
-| **Redis** | Caching, rate limiting, and recent-events list cache | 6379 |
-| **RedisInsight** | Optional GUI for inspecting Redis data (dev/debug only) | 5540 |
+Responsibility
 
----
+Port
 
-## 🔄 Data Flow
+Auth Service
 
-1. User signs up / logs in via **auth-service** → receives a short-lived **access token** (15m), a **refresh token** (httpOnly cookie, 7d), and a permanent **API key**.
-2. Client app sends analytics events to **ingestion-service** (`POST /api/v1/analytics/track`) using the `x-api-key` header.
-3. Ingestion-service validates the key (Redis-cached, MongoDB fallback), rate-limits the request, and publishes the event to the `analytics_events` RabbitMQ queue.
-4. **analytics-service** consumes the queue, saves the raw event and updates the day's aggregation counters in MongoDB, and refreshes the user's recent-events cache in Redis.
-5. Dashboard calls **report-service** (`GET /api/v1/reports`, JWT-protected) to fetch summary stats, chart-ready data, and recent events (Redis-first, MongoDB fallback).
+Signup, login, JWT access/refresh tokens, API-key generation
 
----
+5003
 
-## 🛠️ Tech Stack
+Ingestion Service
 
-- **Language:** JavaScript (Node.js, ES Modules)
-- **Frontend:** React 19 + Vite + Tailwind CSS + Recharts
-- **Messaging:** RabbitMQ (`amqplib`)
-- **Database:** MongoDB (`mongoose`)
-- **Caching / Rate Limiting:** Redis (`redis`, `rate-limit-redis`)
-- **Auth:** JWT (access + refresh tokens) + API keys, `bcrypt` for password hashing
-- **Containerization:** Docker & Docker Compose
+API-key validation, rate limiting, event ingestion, RabbitMQ publishing
 
----
+5001
 
-## 📋 Prerequisites
+Analytics Service
 
-- Docker and Docker Compose
-- Node.js 22+ (only needed if you want to run a service outside Docker)
+RabbitMQ consumer, raw event storage, daily aggregation, Redis recent-event cache
 
----
+Worker
 
-## 🚀 Getting Started
+Report Service
 
-### 1. Clone the repository
+JWT-protected analytics/report API
 
-```bash
-git clone https://github.com/debojit366/Microservices-Based-SaaS-Analytics-Dashboard.git
-cd Microservices-Based-SaaS-Analytics-Dashboard
-```
+5004
 
-### 2. Set up environment variables
+React Dashboard
 
-Create a `.env` file (or export these in your shell) before running Compose — see [Environment Variables](#️-environment-variables) below. At minimum, set proper values for `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET`.
+Authentication and analytics visualization
 
-### 3. Start everything
+5173
 
-```bash
-docker-compose up --build
-```
+Infrastructure:
 
-This spins up:
+MongoDB — durable storage for users, events, and daily aggregations
 
-- MongoDB on `localhost:27018` (internal: `mongo:27017`)
-- RabbitMQ on `localhost:5672` (management UI at `localhost:15672`, default user/pass: `guest` / `guest`)
-- Redis on `localhost:6379`
-- RedisInsight on `localhost:5540`
-- `auth-service` on `localhost:5003`
-- `ingestion-service` on `localhost:5001`
-- `analytics-service` (background worker, no exposed port)
-- `report-service` on `localhost:5004`
-- `analytics-dashboard` on `localhost:5173`
+Redis — API-key caching, rate limiting, recent-event caching
 
-### 4. Open the dashboard
+RabbitMQ — asynchronous event processing
 
-Visit **http://localhost:5173**, sign up for an account, and start sending events to the ingestion API using the API key shown after signup.
+Docker Compose — local service orchestration
 
-### 5. Stop everything
+Main Data Flow
 
-```bash
-docker-compose down
-```
+A SaaS application sends an event to POST /api/v1/analytics/track with an API key.
 
----
+The ingestion service validates the key using Redis cache with MongoDB fallback.
 
-## ⚙️ Environment Variables
+Redis-backed rate limiting is applied.
 
-| Service | Variable | Default (Docker) | Notes |
-|---|---|---|---|
-| ingestion-service | `PORT` | `5001` | |
-| ingestion-service | `RABBITMQ_URL` | `amqp://rabbitmq:5672` | |
-| ingestion-service | `REDIS_URL` | `redis://redis:6379` | Used for API-key cache + rate limiter |
-| auth-service | `PORT` | `5003` | |
-| auth-service | `MONGO_URI` | `mongodb://mongo:27017/analytics_db` | |
-| auth-service | `REDIS_URL` | `redis://redis:6379` | |
-| auth-service | `JWT_ACCESS_SECRET` | *(must be set — not defaulted)* | Signing secret for short-lived access tokens |
-| auth-service | `JWT_REFRESH_SECRET` | *(must be set — not defaulted)* | Signing secret for refresh tokens |
-| analytics-service | `RABBITMQ_URL` | `amqp://rabbitmq:5672` | |
-| analytics-service | `MONGO_URI` | `mongodb://mongo:27017/analytics_db` | |
-| analytics-service | `REDIS_URL` | `redis://redis:6379` | |
-| analytics-service | `QUEUE_NAME` | `analytics_events` | **Must match** the queue name used by ingestion-service |
-| report-service | `PORT` | `5004` | |
-| report-service | `MONGO_URI` | `mongodb://mongo:27017/analytics_db` | |
-| report-service | `REDIS_URL` | `redis://redis:6379` | |
-| report-service | `JWT_ACCESS_SECRET` | *(must be set — not defaulted)* | Must match auth-service's secret |
-| analytics-dashboard | `VITE_API_URL` | — | Should point to a **host-reachable** URL (e.g. `http://localhost:5003`), not an internal Docker hostname |
+The event is published to RabbitMQ and the API returns without waiting for background processing.
 
-> ⚠️ **Note:** `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` are **not currently defined** in `docker-compose.yml` (only a generic `JWT_SECRET` is). Add them explicitly before running in any shared/production environment — do not rely on code-level fallback defaults.
+The analytics worker consumes the message.
 
-If running a service outside Docker, point these at `localhost` instead of the service names (e.g. `amqp://localhost:5672`, `mongodb://localhost:27018/analytics_db`).
+The worker stores the raw event in MongoDB and updates the daily aggregation.
 
----
+Recent events are maintained in Redis when the corresponding cache exists.
 
-## 📡 API Endpoints
+The dashboard calls the JWT-protected report service to fetch analytics.
 
-### auth-service (`:5003/api/auth`)
-| Method | Path | Description |
-|---|---|---|
-| POST | `/signup` | Create account, returns access token + API key, sets refresh-token cookie |
-| POST | `/login` | Authenticate, returns access token + API key, sets refresh-token cookie |
-| POST | `/refresh` | Rotate refresh token using the httpOnly cookie, returns new access token |
-| POST | `/logout` | Invalidates the stored refresh token |
+Recent-event reads use Redis where available and MongoDB as the durable fallback.
 
-### ingestion-service (`:5001/api/v1/analytics`)
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| POST | `/track` | `x-api-key` header | Accepts `{ eventType, ...metadata }`, queues the event (rate-limited to 10 req/min) |
+Authentication
 
-### report-service (`:5004/api/v1`)
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| GET | `/reports?startDate=&endDate=` | `Authorization: Bearer <access token>` | Returns summary stats, chart data, and recent events for the logged-in user |
+Dashboard
 
----
+The Auth Service provides:
 
-## 📁 Project Structure
+user signup and login
 
-```
+bcrypt password hashing
+
+short-lived JWT access tokens
+
+refresh tokens stored in an httpOnly cookie
+
+refresh-token rotation
+
+logout through refresh-token invalidation
+
+Event Ingestion
+
+Each user receives an API key in the form:
+
+sk_<random-value>
+
+The ingestion endpoint expects it in:
+
+x-api-key: sk_...
+
+JWT and API keys are used separately because dashboard sessions and machine-to-machine event ingestion have different authentication requirements.
+
+RabbitMQ Processing
+
+RabbitMQ separates the HTTP ingestion path from database and aggregation work.
+
+The analytics worker uses a durable queue and prefetch(20) to control the number of unacknowledged messages handled by a consumer.
+
+Current behavior is:
+
+valid events are processed and acknowledged
+
+invalid messages are rejected without requeue in the current implementation
+
+failed-message handling can be extended with a Dead Letter Queue in a future production version
+
+Redis Usage
+
+Redis is used for three main purposes:
+
+API-key cache
+
+Reduces repeated MongoDB lookups during ingestion.
+
+Rate limiting
+
+Provides a shared store for rate-limit state across ingestion-service instances.
+
+Recent-event cache
+
+Recent user events are cached for faster report reads. The worker keeps up to 100 cached events and uses a 24-hour TTL once the cache exists.
+
+MongoDB Data
+
+Users
+
+Stores authentication-related information including email, hashed password, API key, and refresh token.
+
+Events
+
+Stores raw analytics events such as:
+
+userId
+
+eventType
+
+metadata
+
+createdAt
+
+The metadata field is flexible to support different event types.
+
+Daily Aggregations
+
+Stores date-level analytics such as:
+
+total events
+
+new users
+
+event-type breakdown
+
+user IDs seen that day
+
+This is not a fully per-user pre-aggregation; detailed user/event analysis can be derived from the raw event collection.
+
+Report API
+
+GET /api/v1/reports?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
+
+Authentication:
+
+Authorization: Bearer <access-token>
+
+The report service returns dashboard-oriented summary metrics, chart data, and recent events.
+
+The React dashboard polls the report endpoint periodically to refresh displayed analytics.
+
+Frontend
+
+Built with:
+
+React
+
+Vite
+
+React Router
+
+Axios
+
+Recharts
+
+Tailwind CSS
+
+The frontend handles:
+
+signup/login
+
+API-key display
+
+dashboard analytics
+
+recent activity
+
+access-token attachment
+
+automatic token refresh and retry after 401 responses
+
+API Endpoints
+
+Auth Service — http://localhost:5003/api/auth
+
+Method
+
+Endpoint
+
+Purpose
+
+POST
+
+/signup
+
+Create user and issue credentials
+
+POST
+
+/login
+
+Authenticate user
+
+POST
+
+/refresh
+
+Rotate refresh token and issue new access token
+
+POST
+
+/logout
+
+Invalidate refresh token
+
+Ingestion Service — http://localhost:5001/api/v1/analytics
+
+Method
+
+Endpoint
+
+Auth
+
+Purpose
+
+POST
+
+/track
+
+x-api-key
+
+Validate and enqueue analytics event
+
+Report Service — http://localhost:5004/api/v1
+
+Method
+
+Endpoint
+
+Auth
+
+Purpose
+
+GET
+
+/reports?startDate=&endDate=
+
+JWT
+
+Return analytics data
+
+Example Event
+
+curl -X POST http://localhost:5001/api/v1/analytics/track \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_API_KEY" \
+  -d '{
+    "eventType": "page_view",
+    "userId": "USER_ID",
+    "page": "/pricing",
+    "source": "website"
+  }'
+
+Project Structure
+
 Microservices-Based-SaaS-Analytics-Dashboard/
-├── analytics-dashboard/   # React (Vite) frontend
-├── auth-service/          # Signup/login, JWT + API key issuance
-├── ingestion-service/     # Receives events, publishes to RabbitMQ
-├── analytics-service/     # Worker: consumes queue, aggregates & persists
-├── report-service/        # Serves reports/charts to the dashboard (JWT-protected)
-├── docker-compose.yml     # Orchestrates all services and infrastructure
-└── .gitignore
-```
+├── analytics-dashboard/     # React + Vite frontend
+├── auth-service/            # Authentication + API-key management
+├── ingestion-service/       # Event ingestion + validation + rate limiting
+├── analytics-service/       # RabbitMQ consumer / background worker
+├── report-service/          # JWT-protected reporting API
+├── docker-compose.yml
+└── README.md
 
----
+Running with Docker
 
-## 🗺️ Roadmap
+Prerequisites:
 
-- [ ] Explicitly define `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` in `docker-compose.yml`
-- [ ] Fix `VITE_API_URL` to use a browser-reachable host, not an internal Docker hostname
-- [ ] Add a Dead Letter Queue for messages that fail processing in analytics-service
-- [ ] Add idempotency handling for at-least-once RabbitMQ delivery
-- [ ] Add automated tests and CI
-- [ ] Add an API Gateway / reverse proxy in front of all services
-- [ ] Add centralized logging and metrics (e.g. ELK, Prometheus/Grafana)
+Docker
 
----
+Docker Compose
 
-## 🤝 Contributing
+Start the stack:
 
-Contributions are welcome. Please open an issue to discuss significant changes before submitting a pull request.
+docker compose up --build
 
-## 📄 License
+Stop the stack:
 
-No license has been specified for this repository yet. Add a `LICENSE` file if you intend to make usage terms explicit.
+docker compose down
+
+Remove containers and volumes:
+
+docker compose down -v
+
+Set strong JWT secrets and other environment variables before using the project outside a local development environment. Do not commit real secrets to Git.
+
+Key Design Decisions
+
+Microservices: separates authentication, ingestion, processing, and reporting so they can evolve and scale independently.
+
+RabbitMQ: keeps event ingestion fast and decouples request handling from background processing.
+
+Redis: provides low-latency caching and shared rate-limit state.
+
+MongoDB: fits flexible analytics-event metadata and provides durable storage for raw events and aggregations.
+
+JWT + API keys: separates interactive dashboard authentication from machine-to-machine event ingestion.
+
+Current Limitations / Future Improvements
+
+The current project can be extended with:
+
+Dead Letter Queue for failed messages
+
+event idempotency / deduplication
+
+centralized secret management
+
+automated tests and CI/CD
+
+centralized logging and monitoring
+
+API gateway / reverse proxy
+
+more granular aggregates such as date + userId when per-user pre-aggregation is required
+
+License
+
+No explicit open-source license is currently included in the repository.
