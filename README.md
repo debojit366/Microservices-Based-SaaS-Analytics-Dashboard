@@ -1,9 +1,12 @@
-📊 Microservices-Based SaaS Analytics Dashboard
+# 📊 Microservices-Based SaaS Analytics Dashboard
 
 A microservices-based analytics platform for SaaS applications. It accepts analytics events through an API-key protected ingestion service, rate-limits requests with Redis, processes events asynchronously with RabbitMQ, stores data in MongoDB, and serves analytics to a React dashboard through a JWT-protected reporting service.
 
-Architecture
+---
 
+## Architecture
+
+```
 SaaS Client
     │
     │ x-api-key
@@ -32,283 +35,187 @@ Report Service
     │
     ▼
 React + Vite Dashboard
+```
 
-Services
+---
 
-Service
+## Services
 
-Responsibility
+| Service | Responsibility | Port |
+|---|---|---|
+| **Auth Service** | Signup, login, JWT access/refresh tokens, API-key generation | 5003 |
+| **Ingestion Service** | API-key validation, rate limiting, event ingestion, RabbitMQ publishing | 5001 |
+| **Analytics Service** | RabbitMQ consumer, raw event storage, daily aggregation, Redis recent-event cache | Worker |
+| **Report Service** | JWT-protected analytics/report API | 5004 |
+| **React Dashboard** | Authentication and analytics visualization | 5173 |
 
-Port
+**Infrastructure**
 
-Auth Service
+- **MongoDB** — durable storage for users, events, and daily aggregations
+- **Redis** — API-key caching, rate limiting, recent-event caching
+- **RabbitMQ** — asynchronous event processing
+- **Docker Compose** — local service orchestration
 
-Signup, login, JWT access/refresh tokens, API-key generation
+---
 
-5003
+## Main Data Flow
 
-Ingestion Service
+1. A SaaS application sends an event to `POST /api/v1/analytics/track` with an API key.
+2. The ingestion service validates the key using Redis cache with MongoDB fallback.
+3. Redis-backed rate limiting is applied.
+4. The event is published to RabbitMQ and the API returns without waiting for background processing.
+5. The analytics worker consumes the message.
+6. The worker stores the raw event in MongoDB and updates the daily aggregation.
+7. Recent events are maintained in Redis when the corresponding cache exists.
+8. The dashboard calls the JWT-protected report service to fetch analytics.
+9. Recent-event reads use Redis where available and MongoDB as the durable fallback.
 
-API-key validation, rate limiting, event ingestion, RabbitMQ publishing
+---
 
-5001
+## Authentication
 
-Analytics Service
-
-RabbitMQ consumer, raw event storage, daily aggregation, Redis recent-event cache
-
-Worker
-
-Report Service
-
-JWT-protected analytics/report API
-
-5004
-
-React Dashboard
-
-Authentication and analytics visualization
-
-5173
-
-Infrastructure:
-
-MongoDB — durable storage for users, events, and daily aggregations
-
-Redis — API-key caching, rate limiting, recent-event caching
-
-RabbitMQ — asynchronous event processing
-
-Docker Compose — local service orchestration
-
-Main Data Flow
-
-A SaaS application sends an event to POST /api/v1/analytics/track with an API key.
-
-The ingestion service validates the key using Redis cache with MongoDB fallback.
-
-Redis-backed rate limiting is applied.
-
-The event is published to RabbitMQ and the API returns without waiting for background processing.
-
-The analytics worker consumes the message.
-
-The worker stores the raw event in MongoDB and updates the daily aggregation.
-
-Recent events are maintained in Redis when the corresponding cache exists.
-
-The dashboard calls the JWT-protected report service to fetch analytics.
-
-Recent-event reads use Redis where available and MongoDB as the durable fallback.
-
-Authentication
-
-Dashboard
+**Dashboard**
 
 The Auth Service provides:
 
-user signup and login
+- User signup and login
+- bcrypt password hashing
+- Short-lived JWT access tokens
+- Refresh tokens stored in an httpOnly cookie
+- Refresh-token rotation
+- Logout through refresh-token invalidation
 
-bcrypt password hashing
-
-short-lived JWT access tokens
-
-refresh tokens stored in an httpOnly cookie
-
-refresh-token rotation
-
-logout through refresh-token invalidation
-
-Event Ingestion
+**Event Ingestion**
 
 Each user receives an API key in the form:
 
+```
 sk_<random-value>
+```
 
 The ingestion endpoint expects it in:
 
+```
 x-api-key: sk_...
+```
 
 JWT and API keys are used separately because dashboard sessions and machine-to-machine event ingestion have different authentication requirements.
 
-RabbitMQ Processing
+---
 
-RabbitMQ separates the HTTP ingestion path from database and aggregation work.
+## RabbitMQ Processing
 
-The analytics worker uses a durable queue and prefetch(20) to control the number of unacknowledged messages handled by a consumer.
+- RabbitMQ separates the HTTP ingestion path from database and aggregation work.
+- The analytics worker uses a durable queue and `prefetch(20)` to control the number of unacknowledged messages handled by a consumer.
 
-Current behavior is:
+**Current behavior:**
 
-valid events are processed and acknowledged
+- Valid events are processed and acknowledged.
+- Invalid messages are rejected without requeue in the current implementation.
+- Failed-message handling can be extended with a Dead Letter Queue in a future production version.
 
-invalid messages are rejected without requeue in the current implementation
+---
 
-failed-message handling can be extended with a Dead Letter Queue in a future production version
-
-Redis Usage
+## Redis Usage
 
 Redis is used for three main purposes:
 
-API-key cache
+1. **API-key cache** — Reduces repeated MongoDB lookups during ingestion.
+2. **Rate limiting** — Provides a shared store for rate-limit state across ingestion-service instances.
+3. **Recent-event cache** — Recent user events are cached for faster report reads. The worker keeps up to 100 cached events and uses a 24-hour TTL once the cache exists.
 
-Reduces repeated MongoDB lookups during ingestion.
+---
 
-Rate limiting
+## MongoDB Data
 
-Provides a shared store for rate-limit state across ingestion-service instances.
-
-Recent-event cache
-
-Recent user events are cached for faster report reads. The worker keeps up to 100 cached events and uses a 24-hour TTL once the cache exists.
-
-MongoDB Data
-
-Users
-
+**Users**
 Stores authentication-related information including email, hashed password, API key, and refresh token.
 
-Events
-
+**Events**
 Stores raw analytics events such as:
+- `userId`
+- `eventType`
+- `metadata`
+- `createdAt`
 
-userId
+The `metadata` field is flexible to support different event types.
 
-eventType
-
-metadata
-
-createdAt
-
-The metadata field is flexible to support different event types.
-
-Daily Aggregations
-
+**Daily Aggregations**
 Stores date-level analytics such as:
+- Total events
+- New users
+- Event-type breakdown
+- User IDs seen that day
 
-total events
+> This is not a fully per-user pre-aggregation; detailed user/event analysis can be derived from the raw event collection.
 
-new users
+---
 
-event-type breakdown
+## Report API
 
-user IDs seen that day
-
-This is not a fully per-user pre-aggregation; detailed user/event analysis can be derived from the raw event collection.
-
-Report API
-
+```
 GET /api/v1/reports?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
+```
 
-Authentication:
-
+**Authentication:**
+```
 Authorization: Bearer <access-token>
+```
 
-The report service returns dashboard-oriented summary metrics, chart data, and recent events.
+The report service returns dashboard-oriented summary metrics, chart data, and recent events. The React dashboard polls the report endpoint periodically to refresh displayed analytics.
 
-The React dashboard polls the report endpoint periodically to refresh displayed analytics.
+---
 
-Frontend
+## Frontend
 
 Built with:
 
-React
-
-Vite
-
-React Router
-
-Axios
-
-Recharts
-
-Tailwind CSS
+- React
+- Vite
+- React Router
+- Axios
+- Recharts
+- Tailwind CSS
 
 The frontend handles:
 
-signup/login
+- Signup/login
+- API-key display
+- Dashboard analytics
+- Recent activity
+- Access-token attachment
+- Automatic token refresh and retry after 401 responses
 
-API-key display
+---
 
-dashboard analytics
+## API Endpoints
 
-recent activity
+### Auth Service — `http://localhost:5003/api/auth`
 
-access-token attachment
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/signup` | Create user and issue credentials |
+| POST | `/login` | Authenticate user |
+| POST | `/refresh` | Rotate refresh token and issue new access token |
+| POST | `/logout` | Invalidate refresh token |
 
-automatic token refresh and retry after 401 responses
+### Ingestion Service — `http://localhost:5001/api/v1/analytics`
 
-API Endpoints
+| Method | Endpoint | Auth | Purpose |
+|---|---|---|---|
+| POST | `/track` | `x-api-key` | Validate and enqueue analytics event |
 
-Auth Service — http://localhost:5003/api/auth
+### Report Service — `http://localhost:5004/api/v1`
 
-Method
+| Method | Endpoint | Auth | Purpose |
+|---|---|---|---|
+| GET | `/reports?startDate=&endDate=` | JWT | Return analytics data |
 
-Endpoint
+---
 
-Purpose
+## Example Event
 
-POST
-
-/signup
-
-Create user and issue credentials
-
-POST
-
-/login
-
-Authenticate user
-
-POST
-
-/refresh
-
-Rotate refresh token and issue new access token
-
-POST
-
-/logout
-
-Invalidate refresh token
-
-Ingestion Service — http://localhost:5001/api/v1/analytics
-
-Method
-
-Endpoint
-
-Auth
-
-Purpose
-
-POST
-
-/track
-
-x-api-key
-
-Validate and enqueue analytics event
-
-Report Service — http://localhost:5004/api/v1
-
-Method
-
-Endpoint
-
-Auth
-
-Purpose
-
-GET
-
-/reports?startDate=&endDate=
-
-JWT
-
-Return analytics data
-
-Example Event
-
+```bash
 curl -X POST http://localhost:5001/api/v1/analytics/track \
   -H "Content-Type: application/json" \
   -H "x-api-key: YOUR_API_KEY" \
@@ -318,9 +225,13 @@ curl -X POST http://localhost:5001/api/v1/analytics/track \
     "page": "/pricing",
     "source": "website"
   }'
+```
 
-Project Structure
+---
 
+## Project Structure
+
+```
 Microservices-Based-SaaS-Analytics-Dashboard/
 ├── analytics-dashboard/     # React + Vite frontend
 ├── auth-service/            # Authentication + API-key management
@@ -329,59 +240,63 @@ Microservices-Based-SaaS-Analytics-Dashboard/
 ├── report-service/          # JWT-protected reporting API
 ├── docker-compose.yml
 └── README.md
+```
 
-Running with Docker
+---
 
-Prerequisites:
+## Running with Docker
 
-Docker
+**Prerequisites:**
 
-Docker Compose
+- Docker
+- Docker Compose
 
-Start the stack:
+**Start the stack:**
 
+```bash
 docker compose up --build
+```
 
-Stop the stack:
+**Stop the stack:**
 
+```bash
 docker compose down
+```
 
-Remove containers and volumes:
+**Remove containers and volumes:**
 
+```bash
 docker compose down -v
+```
 
-Set strong JWT secrets and other environment variables before using the project outside a local development environment. Do not commit real secrets to Git.
+> ⚠️ Set strong JWT secrets and other environment variables before using the project outside a local development environment. Do not commit real secrets to Git.
 
-Key Design Decisions
+---
 
-Microservices: separates authentication, ingestion, processing, and reporting so they can evolve and scale independently.
+## Key Design Decisions
 
-RabbitMQ: keeps event ingestion fast and decouples request handling from background processing.
+- **Microservices** — separates authentication, ingestion, processing, and reporting so they can evolve and scale independently.
+- **RabbitMQ** — keeps event ingestion fast and decouples request handling from background processing.
+- **Redis** — provides low-latency caching and shared rate-limit state.
+- **MongoDB** — fits flexible analytics-event metadata and provides durable storage for raw events and aggregations.
+- **JWT + API keys** — separates interactive dashboard authentication from machine-to-machine event ingestion.
 
-Redis: provides low-latency caching and shared rate-limit state.
+---
 
-MongoDB: fits flexible analytics-event metadata and provides durable storage for raw events and aggregations.
-
-JWT + API keys: separates interactive dashboard authentication from machine-to-machine event ingestion.
-
-Current Limitations / Future Improvements
+## Current Limitations / Future Improvements
 
 The current project can be extended with:
 
-Dead Letter Queue for failed messages
+- Dead Letter Queue for failed messages
+- Event idempotency / deduplication
+- Centralized secret management
+- Automated tests and CI/CD
+- Centralized logging and monitoring
+- API gateway / reverse proxy
+- More granular aggregates such as date + userId when per-user pre-aggregation is required
 
-event idempotency / deduplication
+---
 
-centralized secret management
-
-automated tests and CI/CD
-
-centralized logging and monitoring
-
-API gateway / reverse proxy
-
-more granular aggregates such as date + userId when per-user pre-aggregation is required
-
-License
+## License
 
 No explicit open-source license is currently included in the repository.
