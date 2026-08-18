@@ -5,7 +5,7 @@ export const getReport = async (req, res) => {
     const { startDate, endDate } = req.query;
     
     
-    const userId = req.user.id || req.user._id; 
+    const userId = req.user.id || req.user._id || req.user.userId; 
 
     const report = await reportService.getReport(
       userId,

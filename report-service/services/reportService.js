@@ -1,44 +1,44 @@
 import DailyAggregation from "../models/DailyAggregation.js";
 import Event from "../models/Event.js";
-import redisClient from "../config/redis.js"; // Standard shared client import
+import redisClient from "../config/redis.js"; 
 
 class ReportService {
-  // Helper function: Redis-first with MongoDB fallback
+ 
   async getRecentEvents(userId) {
     const cacheKey = `user:${userId}:recent_events`;
 
     try {
-      // 1. Try Redis cache first
+      
       const cachedEvents = await redisClient.lRange(cacheKey, 0, 99);
 
       if (cachedEvents && cachedEvents.length > 0) {
-        // Cache Hit
+        
         return cachedEvents.map((event) => JSON.parse(event));
       }
 
-      // 2. Cache Miss: Fetch user-specific top 100 recent events from MongoDB
+      
       const mongoEvents = await Event.find({ userId })
         .sort({ createdAt: -1 })
         .limit(100)
         .lean();
 
-      // 3. Hydrate Redis cache for future hits
+      
       if (mongoEvents.length > 0) {
         const pipeline = redisClient.multi();
-        pipeline.del(cacheKey); // Stale data cleanup
+        pipeline.del(cacheKey); 
 
         mongoEvents.forEach((event) => {
           pipeline.rPush(cacheKey, JSON.stringify(event));
         });
 
-        pipeline.expire(cacheKey, 86400); // 24 Hours TTL
+        pipeline.expire(cacheKey, 86400); 
         await pipeline.exec();
       }
 
       return mongoEvents;
     } catch (error) {
       console.error("Redis fetch error, falling back to MongoDB:", error.message);
-      // Fail-safe: Direct Mongo query if Redis crashes
+      
       return await Event.find({ userId })
         .sort({ createdAt: -1 })
         .limit(100)
@@ -49,16 +49,16 @@ class ReportService {
   async getReport(userId, startDate, endDate) {
     const today = new Date().toISOString().split("T")[0];
 
-    // Execute queries concurrently
+    
     const [todayData, rangeData, totalEvents, recentEvents] =
       await Promise.all([
-        DailyAggregation.findOne({ date: today }),
+        DailyAggregation.findOne({ date: today, userId }),
         DailyAggregation.getRange(startDate, endDate),
-        Event.countDocuments({ userId }), // Count for this user specifically
-        this.getRecentEvents(userId),      // Lazy-loaded Redis/Mongo recent events
+        Event.countDocuments({ userId }), 
+        this.getRecentEvents(userId),      
       ]);
 
-    // Pie Chart distribution logic
+    
     const eventDistribution = {};
     for (const day of rangeData) {
       if (day.eventBreakdown) {

@@ -108,7 +108,10 @@ export const login = async (req, res) => {
 
         await redisClient.set(
             `apikey:${user.apiKey}`,
-            JSON.stringify(cacheData)
+            JSON.stringify(cacheData),
+            {
+            EX: 3600
+        }
         );
 
         res.cookie('refreshToken', refreshToken, {

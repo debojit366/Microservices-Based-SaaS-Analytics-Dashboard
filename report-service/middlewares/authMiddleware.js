@@ -8,7 +8,7 @@ export const authenticateUser = (req, res, next) => {
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return res.status(401).json({
         success: false,
-        message: "Access token missing ya invalid format me hai",
+        message: "Access token missing or present in invalid format",
       });
     }
 
@@ -25,7 +25,7 @@ export const authenticateUser = (req, res, next) => {
   } catch (err) {
     return res.status(401).json({
       success: false,
-      message: "Invalid ya expired access token",
+      message: "Invalid or expired access token",
     });
   }
 };
