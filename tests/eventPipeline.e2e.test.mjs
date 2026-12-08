@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+
+const auth = process.env.TEST_AUTH_URL ?? 'http://localhost:5003';
+const ingestion = process.env.TEST_INGESTION_URL ?? 'http://localhost:5001';
+const reporting = process.env.TEST_REPORT_URL ?? 'http://localhost:5004';
+const rabbitmq = process.env.TEST_RABBITMQ_URL;
+
+async function request(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(6_000),
+  });
+  const body = await response.json();
+  assert.ok(response.ok, `${url} returned ${response.status}: ${JSON.stringify(body)}`);
+  return body;
+}
+
+const post = (url, body, headers) => request(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...headers },
+  body: JSON.stringify(body),
+});
+
+async function eventually(check) {
+  const deadline = Date.now() + 40_000;
+  while (true) {
+    try {
+      return await check();
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await delay(500);
+    }
+  }
+}
+
+test('accounts have isolated totals and duplicate deliveries increment once', async () => {
+  const register = () => post(`${auth}/api/auth/signup`, {
+    email: `${randomUUID()}@example.test`,
+    password: randomUUID(),
+  });
+  const [alice, bob] = await Promise.all([register(), register()]);
+  const timestamp = new Date().toISOString();
+  const date = timestamp.slice(0, 10);
+  const eventId = randomUUID();
+  const send = (account, event) => post(`${ingestion}/api/v1/analytics/track`, {
+    timestamp, visitorId: 'visitor-1', ...event,
+  }, { 'x-api-key': account.apiKey });
+  const report = async (account) => (await request(
+    `${reporting}/api/v1/reports?startDate=${date}&endDate=${date}`,
+    { headers: { Authorization: `Bearer ${account.accessToken}` } },
+  )).data;
+
+  const aliceEvent = { eventId, eventType: 'page_view' };
+  await Promise.all([
+    send(alice, aliceEvent),
+    send(alice, aliceEvent),
+    send(alice, { eventId: randomUUID(), eventType: 'add_to_cart' }),
+    send(bob, { eventId, eventType: 'user_signup' }),
+  ]);
+
+  async function checkReports() {
+    const [aliceReport, bobReport] = await Promise.all([report(alice), report(bob)]);
+    assert.equal(aliceReport.summary.totalEvents, 2);
+    assert.equal(aliceReport.summary.periodEvents, 2);
+    assert.equal(aliceReport.summary.periodUniqueVisitors, 1);
+    assert.deepEqual(aliceReport.charts.eventDistribution, { page_view: 1, add_to_cart: 1 });
+    assert.equal(aliceReport.recentEvents.length, 2);
+    assert.equal(aliceReport.recentEvents.filter((event) => event.eventId === eventId).length, 1);
+    assert.ok(aliceReport.recentEvents.every((event) => event.visitorId === 'visitor-1'));
+    assert.equal(bobReport.summary.totalEvents, 1);
+    assert.equal(bobReport.summary.periodEvents, 1);
+    assert.equal(bobReport.summary.periodUniqueVisitors, 1);
+    assert.deepEqual(bobReport.charts.eventDistribution, { user_signup: 1 });
+    assert.equal(bobReport.recentEvents.length, 1);
+    assert.equal(bobReport.recentEvents[0].eventType, 'user_signup');
+  }
+
+  await eventually(checkReports);
+  await send(alice, aliceEvent);
+  await delay(1_000);
+  await checkReports();
+});
+
+test('invalid broker deliveries are dead-lettered', { skip: !rabbitmq }, async () => {
+  const queue = process.env.TEST_QUEUE_NAME ?? 'analytics_events';
+  const token = Buffer.from(process.env.TEST_RABBITMQ_CREDENTIALS ?? 'guest:guest').toString('base64');
+  const headers = { Authorization: `Basic ${token}` };
+  const messageId = randomUUID();
+  const result = await post(`${rabbitmq}/api/exchanges/%2F/amq.default/publish`, {
+    properties: { message_id: messageId },
+    routing_key: queue,
+    payload: '{invalid-json',
+    payload_encoding: 'string',
+  }, headers);
+  assert.equal(result.routed, true);
+
+  await eventually(async () => {
+    const messages = await post(`${rabbitmq}/api/queues/%2F/${encodeURIComponent(queue + '.dead-letter')}/get`, {
+      count: 100, ackmode: 'ack_requeue_true', encoding: 'auto', truncate: 500,
+    }, headers);
+    const failed = messages.find((message) => message.properties.message_id === messageId);
+    assert.equal(failed?.properties.headers['x-failure-reason'], 'invalid-event');
+  });
+});

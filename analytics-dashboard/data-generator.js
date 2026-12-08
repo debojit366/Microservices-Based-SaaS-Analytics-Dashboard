@@ -33,7 +33,7 @@ async function sendMockEvent() {
         } else {
             console.error(`❌ [Failed] Status: ${response.status}`);
         }
-    } catch (error) {
+    } catch {
         console.error('⚠️ [Error] Connection to ingestion-service failed. Is backend running?');
     }
 }

@@ -1,6 +1,7 @@
 services:
   mongo:
     image: mongo:latest
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     container_name: analytics_mongo
     restart: always
     ports:
@@ -8,7 +9,15 @@ services:
     volumes:
       - mongo_data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          const status = db.adminCommand({ hello: 1 });
+          if (status.isreplicaset) rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]});
+          quit(status.isWritablePrimary && status.setName === 'rs0' ? 0 : 1);
       interval: 5s
       timeout: 5s
       retries: 5
@@ -71,9 +80,12 @@ services:
       - /usr/src/app/node_modules
     environment:
       - PORT=5001
+      - MONGO_URI=mongodb://mongo:27017/analytics_db?replicaSet=rs0
       - RABBITMQ_URL=amqp://rabbitmq:5672
       - REDIS_URL=redis://redis:6379
     depends_on:
+      mongo:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       redis:
@@ -94,8 +106,8 @@ services:
       - PORT=5003
       - MONGO_URI=mongodb://mongo:27017/analytics_db
       - REDIS_URL=redis://redis:6379
-      - JWT_ACCESS_SECRET=your_access_secret_change_this
-      - JWT_ACCESS_SECRET=your_access_secret_change_this
+      - JWT_ACCESS_SECRET=${JWT_ACCESS_SECRET:-your_access_secret_change_this}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET:-your_refresh_secret_change_this}
     depends_on:
       mongo:
         condition: service_healthy
@@ -116,14 +128,11 @@ services:
     environment:
       - PORT=5002
       - RABBITMQ_URL=amqp://rabbitmq:5672
-      - MONGO_URI=mongodb://mongo:27017/analytics_db
-      - REDIS_URL=redis://redis:6379
+      - MONGO_URI=mongodb://mongo:27017/analytics_db?replicaSet=rs0
     depends_on:
       rabbitmq:
         condition: service_healthy
       mongo:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     networks:
       - analytics_network
@@ -142,11 +151,9 @@ services:
     environment:
       - PORT=5004
       - MONGO_URI=mongodb://mongo:27017/analytics_db
-      - REDIS_URL=redis://redis:6379
+      - JWT_ACCESS_SECRET=${JWT_ACCESS_SECRET:-your_access_secret_change_this}
     depends_on:
       mongo:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     networks:
       - analytics_network

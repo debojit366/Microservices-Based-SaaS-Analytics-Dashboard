@@ -58,11 +58,11 @@ A microservices-based analytics platform for SaaS products. Incoming events are 
 | **analytics-dashboard** | React (Vite) frontend for signup/login and viewing analytics reports/charts | 5173 |
 | **auth-service** | Handles signup, login, JWT access/refresh tokens, and issues per-user API keys | 5003 |
 | **ingestion-service** | Receives incoming analytics events (authenticated via API key), rate-limits, and publishes them to RabbitMQ | 5001 |
-| **analytics-service** | Background worker that consumes queued events, writes raw events + daily aggregations to MongoDB, and warms the Redis cache | — (no HTTP API) |
+| **analytics-service** | Background worker that consumes queued events and commits raw events and daily totals to MongoDB | — (no HTTP API) |
 | **report-service** | Authenticated (JWT) API that serves summary stats, chart data, and recent events for the dashboard | 5004 |
 | **MongoDB** | Primary data store (`analytics_db`) shared across services | 27017 (exposed on host as 27018) |
 | **RabbitMQ** | Message broker connecting ingestion → analytics-service (includes management UI) | 5672, 15672 |
-| **Redis** | Caching, rate limiting, and recent-events list cache | 6379 |
+| **Redis** | API-key caching and rate limiting | 6379 |
 | **RedisInsight** | Optional GUI for inspecting Redis data (dev/debug only) | 5540 |
 
 ---
@@ -72,10 +72,28 @@ A microservices-based analytics platform for SaaS products. Incoming events are 
 1. User signs up / logs in via **auth-service** → receives a short-lived **access token** (15m), a **refresh token** (httpOnly cookie, 7d), and a permanent **API key**.
 2. Client app sends analytics events to **ingestion-service** (`POST /api/v1/analytics/track`) using the `x-api-key` header.
 3. Ingestion-service validates the key (Redis-cached, MongoDB fallback), rate-limits the request, and publishes the event to the `analytics_events` RabbitMQ queue.
-4. **analytics-service** consumes the queue, saves the raw event and updates the day's aggregation counters in MongoDB, and refreshes the user's recent-events cache in Redis.
-5. Dashboard calls **report-service** (`GET /api/v1/reports`, JWT-protected) to fetch summary stats, chart-ready data, and recent events (Redis-first, MongoDB fallback).
+4. **analytics-service** consumes the queue and commits the raw event and its account's daily aggregation in one MongoDB transaction.
+5. Dashboard calls **report-service** (`GET /api/v1/reports`, JWT-protected) to fetch summary stats, chart-ready data, and recent events from MongoDB.
 
 ---
+
+## Event delivery and visitor IDs
+
+Send a stable `eventId` with `POST /api/v1/analytics/track` and reuse it when retrying the request. Ingestion generates an ID when it is omitted and returns it in the response. The API key supplies the account ID. An optional `visitorId` identifies a visitor within that account. Use the same visitor ID across that visitor's events. Both IDs can contain up to 128 letters, digits, underscores, colons, or hyphens and must start with a letter or digit.
+
+```json
+{
+  "eventId": "evt_checkout_001",
+  "visitorId": "visitor_42",
+  "eventType": "checkout_started"
+}
+```
+
+The worker commits the raw event and its daily rollup in one MongoDB transaction, then acknowledges RabbitMQ. The account and event ID form a unique key. Transient failures get up to three delayed retries. Invalid or exhausted deliveries go to `analytics_events.dead-letter` by default. Compose initializes MongoDB as a single-member development replica set using the existing volume. For a MongoDB client running on the host, connect at `mongodb://localhost:27018/analytics_db?directConnection=true`.
+
+The dashboard counts distinct visitor IDs in the selected UTC date range. Events without a visitor ID still contribute to event counts.
+
+Run the integration test against a test stack with `node --test tests/eventPipeline.e2e.test.mjs`. It creates two test accounts and verifies isolation, deduplication, and visitor counts. Set `TEST_RABBITMQ_URL` to the management URL to also test dead-letter routing. The default application ports are 5001, 5003, and 5004, and can be overridden using `TEST_INGESTION_URL`, `TEST_AUTH_URL`, and `TEST_REPORT_URL`.
 
 ## 🛠️ Tech Stack
 

@@ -7,6 +7,8 @@ const eventSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    eventId: String,
+    visitorId: String,
     eventType: {
       type: String,
       required: true,

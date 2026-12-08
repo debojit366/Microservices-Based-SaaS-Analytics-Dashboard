@@ -1,0 +1,42 @@
+import amqp from 'amqplib';
+
+let publisher;
+let pendingConnection;
+
+export function connectEventPublisher() {
+  if (publisher) return Promise.resolve(publisher);
+  pendingConnection ??= openPublisher().finally(() => { pendingConnection = undefined; });
+  return pendingConnection;
+}
+
+async function openPublisher() {
+  const connection = await amqp.connect(process.env.RABBITMQ_URL || 'amqp://localhost:5672');
+  connection.on('error', (error) => console.error('RabbitMQ connection:', error.message));
+
+  try {
+    const channel = await connection.createConfirmChannel();
+    channel.on('error', (error) => console.error('RabbitMQ publisher:', error.message));
+    channel.on('close', () => {
+      if (publisher === channel) publisher = undefined;
+      void connection.close().catch(() => {});
+    });
+    await channel.assertQueue(process.env.QUEUE_NAME || 'analytics_events', { durable: true });
+    publisher = channel;
+    return channel;
+  } catch (error) {
+    await connection.close().catch(() => {});
+    throw error;
+  }
+}
+
+export async function publishEvent(event) {
+  const channel = await connectEventPublisher();
+  const queue = process.env.QUEUE_NAME || 'analytics_events';
+  await new Promise((resolve, reject) => {
+    channel.sendToQueue(queue, Buffer.from(JSON.stringify(event)), {
+      persistent: true,
+      contentType: 'application/json',
+      messageId: event.eventId,
+    }, (error) => error ? reject(error) : resolve());
+  });
+}

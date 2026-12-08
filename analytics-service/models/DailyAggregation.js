@@ -2,11 +2,14 @@ import mongoose from 'mongoose';
 
 const dailyAggregationSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
     date: {
       type: String,
       required: true,
-      unique: true,
-      index: true,
     },
     totalEvents: {
       type: Number,
@@ -17,7 +20,7 @@ const dailyAggregationSchema = new mongoose.Schema(
       default: 0,
     },
     usersTodayIds: {
-      type: [mongoose.Schema.Types.Mixed],
+      type: [mongoose.Schema.Types.ObjectId],
       default: [],
     },
     eventBreakdown: {
@@ -26,12 +29,14 @@ const dailyAggregationSchema = new mongoose.Schema(
       default: {},
     },
   },
-  { timestamps: true }
+  { timestamps: true, collection: 'userdailyaggregations' }
 );
+
+dailyAggregationSchema.index({ userId: 1, date: 1 }, { unique: true });
 
 const TRACKED_FOR_USERS_TODAY = ['login', 'user_signup'];
 
-dailyAggregationSchema.statics.incrementForEvent = async function (eventType, userId, eventDate) {
+dailyAggregationSchema.statics.incrementForEvent = async function (eventType, userId, eventDate, session) {
   const dateStr = eventDate.toISOString().split('T')[0]; // 'YYYY-MM-DD'
 
   const update = {
@@ -49,7 +54,7 @@ dailyAggregationSchema.statics.incrementForEvent = async function (eventType, us
     update.$addToSet = { usersTodayIds: userId };
   }
 
-  return this.findOneAndUpdate({ date: dateStr }, update, { upsert: true, returnDocument: 'after' });
+  return this.updateOne({ userId, date: dateStr }, update, { upsert: true, session });
 
 };
 
@@ -59,9 +64,5 @@ dailyAggregationSchema.virtual('usersToday').get(function () {
 
 dailyAggregationSchema.set('toJSON', { virtuals: true });
 dailyAggregationSchema.set('toObject', { virtuals: true });
-
-dailyAggregationSchema.statics.getRange = function (startDateStr, endDateStr) {
-  return this.find({ date: { $gte: startDateStr, $lte: endDateStr } }).sort({ date: 1 });
-};
 
 export default mongoose.model('DailyAggregation', dailyAggregationSchema);

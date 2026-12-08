@@ -1,276 +1,210 @@
-import React, { useState, useEffect } from "react";
-// ❌ Step 1: axios import ko hatayein ya Apne Custom Interceptor API instance ko import karein:
-import API from "../api/axios.js"; // Apne file structure ke hisaab se path adjust karein
-
-import {
-  BarChart3,
-  Users,
-  Activity,
-  UserPlus,
-  Layers,
-  Database,
-  Clipboard,
-  Check,
-  Eye,
-  EyeOff,
-  KeyRound,
-  LogOut,
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Activity, BarChart3, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, LogOut, RefreshCw, UserPlus, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-
-import StatCard from "../components/StatCard";
+import API from "../api/axios.js";
 import AnalyticsChart from "../components/AnalyticsChart";
+import StatCard from "../components/StatCard";
+
+const DAY_MS = 86_400_000;
+const dateLabel = (time) => new Date(time).toISOString().slice(0, 10);
+const makeRange = (days) => {
+  const now = Date.now();
+  return { startDate: dateLabel(now - (days - 1) * DAY_MS), endDate: dateLabel(now) };
+};
+const number = new Intl.NumberFormat();
+const eventTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+const buttonStyle = "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+
+function describeChange(current, previous) {
+  if (previous === 0) return current === 0 ? "No events in the previous period" : "Up from 0 in the previous period";
+  const percent = (current - previous) / previous;
+  const change = new Intl.NumberFormat(undefined, { style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 1 });
+  return `${change.format(percent)} vs previous period`;
+}
 
 export default function Dashboard() {
-  const [reportData, setReportData] = useState(null);
-  const [source, setSource] = useState("fetching...");
-  const [loading, setLoading] = useState(true);
-
-  // Date range filters (Default: past 7 days)
-  const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 7);
-    return d.toISOString().split("T")[0];
-  });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().split("T")[0]);
-
-  // API Key state
-  const [apiKey, setApiKey] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [range, setRange] = useState(() => makeRange(7));
+  const [report, setReport] = useState(null);
+  const [refresh, setRefresh] = useState(0);
   const [showKey, setShowKey] = useState(false);
+  const [copyMessage, setCopyMessage] = useState("");
+  const [activityFilter, setActivityFilter] = useState("");
+  const [apiKey] = useState(() => localStorage.getItem("apiKey") || "");
   const navigate = useNavigate();
 
-  const fetchData = async () => {
-    try {
-      // ✅ Step 2: Custom API Instance use karein
-      // Interceptor token automatic header me add karega aur expire hone par /refresh call karke retry karega
-      const response = await API.get("/reports", {
-        params: {
-          startDate,
-          endDate,
-        },
-      });
-
-      const json = response.data;
-
-      if (json.success) {
-        setReportData(json.data);
-        setSource(json.source || "DB");
-      }
-    } catch (error) {
-      console.error(
-        "Error fetching analytics report:",
-        error.response?.data || error.message
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { startDate, endDate } = range;
+  const validRange = startDate && endDate && startDate <= endDate && Date.parse(endDate) - Date.parse(startDate) < 366 * DAY_MS;
+  const reportKey = `${startDate}/${endDate}/${refresh}`;
 
   useEffect(() => {
-    const key = localStorage.getItem("apiKey");
-    if (key) {
-      setApiKey(key);
+    if (!validRange) return;
+    const controller = new AbortController();
+    let timer;
+
+    async function load() {
+      try {
+        const { data } = await API.get("/reports", {
+          params: { startDate, endDate },
+          signal: controller.signal,
+          timeout: 10_000,
+        });
+        if (!data?.success) throw new Error("Report unavailable");
+        if (!controller.signal.aborted) {
+          setReport({ key: reportKey, data: data.data, updatedAt: new Date(), error: false });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setReport((previous) => previous?.key === reportKey
+            ? { ...previous, error: true }
+            : { key: reportKey, error: true });
+        }
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(load, 15_000);
+      }
     }
 
-    // Initial fetch
-    fetchData();
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [startDate, endDate, reportKey, validRange]);
 
-    // 5 Second Polling
-    const interval = setInterval(fetchData, 5000);
-
-    // Cleanup interval on unmount or dependency change
-    return () => clearInterval(interval);
-  }, [startDate, endDate]);
-
-  const handleCopy = async () => {
-    if (!apiKey) return;
+  async function copyKey() {
     try {
       await navigator.clipboard.writeText(apiKey);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error("Failed to copy text: ", err);
+      setCopyMessage("API key copied");
+    } catch {
+      setCopyMessage("Could not copy API key");
     }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem("accessToken");
-    localStorage.removeItem("apiKey");
-    navigate("/");
-  };
-
-  if (loading && !reportData) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
-      </div>
-    );
   }
 
-  const summary = reportData?.summary || {};
-  const charts = reportData?.charts || {};
-  const recentEvents = reportData?.recentEvents || [];
+  const activeReport = validRange && report?.key === reportKey ? report : null;
+  const summary = activeReport?.data?.summary;
+  const charts = activeReport?.data?.charts;
+  const recentEvents = activeReport?.data?.recentEvents ?? [];
+  const filteredActivity = recentEvents.filter((event) =>
+    event.eventType?.toLowerCase().includes(activityFilter.trim().toLowerCase())
+  ).slice(0, 20);
 
   return (
-    <div className="min-h-screen bg-gray-50 p-8 font-sans">
-      {/* Header */}
-      <div className="max-w-7xl mx-auto mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900 tracking-tight">
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-8">
+          <div className="flex items-center gap-3 font-semibold">
+            <span className="rounded-lg bg-indigo-600 p-2 text-white"><Activity size={19} aria-hidden="true" /></span>
             Analytics Dashboard
-          </h1>
-          <p className="text-gray-500 mt-1">
-            Real-time metrics from Distributed Microservices Pipeline
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Date Picker Controls */}
-          <div className="flex items-center gap-2 bg-white border border-gray-200 px-3 py-1.5 rounded-full text-xs shadow-sm">
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent border-none text-gray-600 focus:outline-none"
-            />
-            <span className="text-gray-400">to</span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent border-none text-gray-600 focus:outline-none"
-            />
           </div>
-
-          {/* Compact API Key Widget */}
-          <div className="flex items-center gap-2 bg-white border border-gray-200 px-3 py-1.5 rounded-full shadow-sm text-xs">
-            <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
-            <span className="font-mono text-gray-600 max-w-[120px] truncate">
-              {apiKey
-                ? showKey
-                  ? apiKey
-                  : "••••••••••••"
-                : "No Key"}
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
             {apiKey && (
-              <button
-                onClick={() => setShowKey(!showKey)}
-                className="text-gray-400 hover:text-gray-600 p-0.5"
-                title={showKey ? "Hide" : "Show"}
-              >
-                {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              </button>
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600">
+                <KeyRound size={15} aria-hidden="true" />
+                <span className="max-w-36 truncate font-mono" title={showKey ? apiKey : undefined}>{showKey ? apiKey : "API key"}</span>
+                <button type="button" className="p-1 hover:text-indigo-600" onClick={() => setShowKey(!showKey)} aria-label={showKey ? "Hide API key" : "Show API key"}>
+                  {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+                <button type="button" className="p-1 hover:text-indigo-600" onClick={copyKey} aria-label="Copy API key"><Clipboard size={16} /></button>
+                <span className="text-xs text-slate-500" role="status">{copyMessage}</span>
+              </div>
             )}
-            <button
-              onClick={handleCopy}
-              disabled={!apiKey}
-              className="bg-indigo-50 hover:bg-indigo-100 text-indigo-600 p-1 rounded-md transition"
-              title="Copy API Key"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Clipboard className="w-3.5 h-3.5" />}
-            </button>
+            <button type="button" className={buttonStyle} onClick={() => {
+              localStorage.removeItem("accessToken");
+              localStorage.removeItem("apiKey");
+              navigate("/");
+            }}><LogOut size={16} aria-hidden="true" /> Sign out</button>
           </div>
+        </div>
+      </header>
 
-          <div
-            className={`flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-semibold shadow-sm ${
-              source === "cache"
-                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                : "bg-amber-50 text-amber-700 border-amber-200"
-            }`}
-          >
-            {source === "cache" ? (
-              <Layers className="w-4 h-4 animate-pulse" />
-            ) : (
-              <Database className="w-4 h-4" />
-            )}
-            Data Source: {source.toUpperCase()}
+      <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-8">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-tight">Event overview</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {activeReport?.updatedAt ? `Updated ${eventTime.format(activeReport.updatedAt)} UTC` : "Report dates are in UTC"}
+            </p>
           </div>
-
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-2 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 px-4 py-2 rounded-full text-sm transition font-medium shadow-sm"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign Out
+          <button type="button" className={buttonStyle} disabled={!validRange || !activeReport} onClick={() => setRefresh((value) => value + 1)}>
+            <RefreshCw size={16} aria-hidden="true" /> Refresh
           </button>
         </div>
-      </div>
 
-      <div className="max-w-7xl mx-auto space-y-8">
-        {/* Stat Cards mapped with Summary Data */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          <StatCard
-            title="Total Events (All Time)"
-            value={summary.totalEvents || 0}
-            icon={Activity}
-            color="bg-indigo-600"
-          />
-
-          <StatCard
-            title="Events Today"
-            value={summary.eventsToday || 0}
-            icon={BarChart3}
-            color="bg-violet-500"
-          />
-
-          <StatCard
-            title="Active Users Today"
-            value={summary.usersToday || 0}
-            icon={Users}
-            color="bg-sky-500"
-          />
-
-          <StatCard
-            title="New Users Today"
-            value={summary.newUsersToday || 0}
-            icon={UserPlus}
-            color="bg-emerald-500"
-          />
+        <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex flex-wrap gap-2" aria-label="Date range presets">
+            {[7, 30, 90].map((days) => {
+              const preset = makeRange(days);
+              const selected = startDate === preset.startDate && endDate === preset.endDate;
+              return (
+                <button type="button" key={days} aria-pressed={selected} onClick={() => setRange(preset)}
+                  className={selected ? "rounded-lg bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700" : buttonStyle}>
+                  {days} days
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <CalendarDays size={17} aria-hidden="true" className="mb-2.5 text-slate-500" />
+            <label className="grid gap-1 text-xs font-medium text-slate-600">
+              Start date
+              <input className={buttonStyle} type="date" value={startDate} max={endDate || undefined}
+                onChange={(event) => setRange({ ...range, startDate: event.target.value })} />
+            </label>
+            <label className="grid gap-1 text-xs font-medium text-slate-600">
+              End date
+              <input className={buttonStyle} type="date" value={endDate} min={startDate || undefined}
+                onChange={(event) => setRange({ ...range, endDate: event.target.value })} />
+            </label>
+          </div>
         </div>
 
-        {/* Chart + Feed */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-2">
-            <AnalyticsChart chartData={charts} />
-          </div>
+        {!validRange && <p role="alert" className="text-sm text-rose-700">Choose a valid date range of up to 366 days.</p>}
+        {validRange && !activeReport && <p role="status" className="py-8 text-sm text-slate-600">Loading report…</p>}
+        {activeReport?.error && (
+          <p role="alert" className="rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
+            {summary ? "Refresh failed. Showing the last successful report." : "Could not load the report. Use Refresh to retry."}
+          </p>
+        )}
 
-          <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 h-[450px] flex flex-col">
-            <h3 className="text-lg font-semibold text-gray-800 mb-4">
-              Recent Activity Feed
-            </h3>
-
-            <div className="overflow-y-auto flex-1 space-y-3 pr-2 scrollbar-thin">
-              {recentEvents.length === 0 ? (
-                <p className="text-gray-400 text-sm">No recent events</p>
-              ) : (
-                recentEvents.slice(0, 15).map((event, idx) => (
-                  <div
-                    key={event._id || idx}
-                    className="p-3 bg-gray-50 rounded-lg border border-gray-100 text-xs flex justify-between items-start"
-                  >
-                    <div>
-                      <span className="font-bold text-indigo-600 uppercase">
-                        {event.eventType || event.name || "EVENT"}
-                      </span>
-
-                      <p className="text-gray-500 mt-0.5">
-                        User: {event.userId || "N/A"}
-                      </p>
-                    </div>
-
-                    <span className="text-gray-400 text-[10px]">
-                      {event.createdAt
-                        ? new Date(event.createdAt).toLocaleTimeString()
-                        : "N/A"}
-                    </span>
-                  </div>
-                ))
-              )}
+        {summary && (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <StatCard title="Events in range" value={summary.periodEvents} icon={BarChart3} color="bg-indigo-600"
+                detail={describeChange(summary.periodEvents, summary.previousPeriodEvents)} />
+              <StatCard title="Signup events in range" value={summary.periodSignups} icon={UserPlus} color="bg-teal-600" />
+              <StatCard title="Unique visitors in range" value={summary.periodUniqueVisitors} icon={Users} color="bg-indigo-600"
+                detail="From events with a visitor ID" />
+              <StatCard title="Events today (UTC)" value={summary.eventsToday} icon={CalendarDays} color="bg-sky-600" />
+              <StatCard title="All-time events" value={summary.totalEvents} icon={Activity} color="bg-violet-600" />
             </div>
-          </div>
-        </div>
+
+            <AnalyticsChart chartData={charts} />
+
+            <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="activity-title">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 id="activity-title" className="font-semibold">Recent activity</h2>
+                  <p className="mt-1 text-sm text-slate-500">Latest events across all dates · UTC</p>
+                </div>
+                <label className="grid gap-1 text-xs font-medium text-slate-600">
+                  Filter recent events
+                  <input className={buttonStyle} type="search" value={activityFilter} onChange={(event) => setActivityFilter(event.target.value)} placeholder="Search event type" />
+                </label>
+              </div>
+              {filteredActivity.length ? (
+                <ul className="mt-4 divide-y divide-slate-100 text-sm">
+                  {filteredActivity.map((event) => (
+                    <li key={event._id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                      <span className="break-all font-medium">{event.eventType}</span>
+                      {event.createdAt && <time dateTime={event.createdAt} className="text-slate-500">{eventTime.format(new Date(event.createdAt))}</time>}
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="py-6 text-sm text-slate-500">{recentEvents.length ? "No matching recent events." : "No events received yet."}</p>}
+              {filteredActivity.length > 0 && <p className="mt-2 text-xs text-slate-500">Showing {number.format(filteredActivity.length)} events</p>}
+            </section>
+          </>
+        )}
       </div>
-    </div>
+    </main>
   );
 }

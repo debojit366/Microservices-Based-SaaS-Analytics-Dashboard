@@ -1,64 +1,105 @@
+import { createHash } from 'node:crypto';
 import amqp from 'amqplib';
-import Event from '../models/Event.js';
-import DailyAggregation from '../models/DailyAggregation.js';
-import redisClient from '../config/redis.js';
+import { persistEvent } from '../services/eventPersistenceService.js';
 
-async function startConsumer() {
-  const QUEUE_NAME = process.env.QUEUE_NAME;
-  const conn = await amqp.connect(process.env.RABBITMQ_URL);
-  const channel = await conn.createChannel();
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 5_000;
 
-  await channel.assertQueue(QUEUE_NAME, { durable: true });
-  channel.prefetch(20);
+function parseEvent(message) {
+  const { eventType, userId, eventId, visitorId, timestamp, ...metadata } =
+    JSON.parse(message.content.toString());
+  const createdAt = timestamp ? new Date(timestamp) : new Date(0);
+  const type = typeof eventType === 'string' ? eventType.trim() : '';
+  const validId = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$/.test(value);
 
-  console.log(`Listening on queue: ${QUEUE_NAME}`);
+  if (!type || type.length > 128 || /[.$\0]/.test(type)
+    || ['__proto__', 'prototype', 'constructor'].includes(type)
+    || !/^[a-f0-9]{24}$/i.test(userId) || !Number.isFinite(createdAt.valueOf())
+    || (eventId !== undefined && !validId(eventId))
+    || (visitorId !== undefined && !validId(visitorId))) {
+    throw new Error('Invalid event payload');
+  }
 
-  channel.consume(QUEUE_NAME, async (msg) => {
-    if (!msg) return;
+  // Messages queued before event IDs were introduced still need a stable key on retry.
+  const legacyId = () => 'legacy:' + createHash('sha256').update(message.content).digest('hex');
+  return { userId, eventId: eventId ?? legacyId(), visitorId, eventType: type, createdAt, metadata };
+}
 
-    try {
-      const payload = JSON.parse(msg.content.toString());
-      const { eventType, userId, timestamp, ...metadata } = payload;
-
-      if (!eventType || !userId) {
-        console.error('Invalid message, missing eventType/userId:', payload);
-        channel.nack(msg, false, false);
-        return;
-      }
-
-      const eventDate = timestamp ? new Date(timestamp) : new Date();
-
-      const [newEvent] = await Promise.all([
-        Event.create({ userId, eventType, metadata, createdAt: eventDate }),
-        DailyAggregation.incrementForEvent(eventType, userId, eventDate),
-      ]);
-
-      const cacheKey = `user:${userId}:recent_events`;
-      const cacheExists = await redisClient.exists(cacheKey);
-
-      if (cacheExists) {
-        const pipeline = redisClient.multi();
-
-        pipeline.lPush(cacheKey, JSON.stringify(newEvent));
-
-        pipeline.lTrim(cacheKey, 0, 99);
-
-        pipeline.expire(cacheKey, 86400);
-
-        await pipeline.exec();
-      }
-
-      channel.ack(msg);
-    } catch (err) {
-      console.error('Failed to process event message:', err.message);
-      channel.nack(msg, false, false);
-    }
-  });
-
-  conn.on('close', () => {
-    console.error('RabbitMQ connection closed, retrying in 5s...');
-    setTimeout(startConsumer, 5000);
+function forwardMessage(channel, queue, message, headers) {
+  return new Promise((resolve, reject) => {
+    channel.sendToQueue(queue, message.content, {
+      persistent: true,
+      contentType: message.properties.contentType,
+      messageId: message.properties.messageId,
+      headers,
+    }, (error) => error ? reject(error) : resolve());
   });
 }
 
-export default startConsumer;
+export async function startEventConsumer() {
+  const queue = process.env.QUEUE_NAME || 'analytics_events';
+  const retryQueue = `${queue}.retry`;
+  const deadLetterQueue = `${queue}.dead-letter`;
+  const connection = await amqp.connect(process.env.RABBITMQ_URL || 'amqp://localhost:5672');
+  connection.on('error', (error) => console.error('RabbitMQ connection:', error.message));
+
+  const closed = new Promise((resolve) => connection.once('close', resolve));
+  try {
+    const channel = await connection.createConfirmChannel();
+    channel.once('close', () => { void connection.close().catch(() => {}); });
+    channel.on('error', (error) => console.error('RabbitMQ consumer:', error.message));
+    await channel.assertQueue(queue, { durable: true });
+    await channel.assertQueue(retryQueue, {
+      durable: true,
+      messageTtl: RETRY_DELAY_MS,
+      deadLetterExchange: '',
+      deadLetterRoutingKey: queue,
+    });
+    await channel.assertQueue(deadLetterQueue, { durable: true });
+    await channel.prefetch(20);
+    await channel.consume(queue, (message) => {
+      if (!message) {
+        void connection.close().catch(() => {});
+        return;
+      }
+      void processMessage(message).catch((error) => {
+        console.error('Event delivery interrupted:', error.message);
+        // Unacknowledged deliveries return to the queue after the connection closes.
+        void connection.close().catch(() => {});
+      });
+    });
+
+    async function processMessage(message) {
+      const headers = message.properties.headers ?? {};
+      const retryCount = Number.isInteger(headers['x-retry-count']) ? headers['x-retry-count'] : 0;
+      let event;
+      try {
+        event = parseEvent(message);
+      } catch {
+        await forwardMessage(channel, deadLetterQueue, message, {
+          ...headers, 'x-failure-reason': 'invalid-event',
+        });
+        channel.ack(message);
+        return;
+      }
+
+      try {
+        await persistEvent(event);
+      } catch (error) {
+        const exhausted = retryCount >= MAX_RETRIES;
+        console.error('Event persistence failed:', error.message);
+        await forwardMessage(channel, exhausted ? deadLetterQueue : retryQueue, message, {
+          ...headers,
+          'x-retry-count': exhausted ? retryCount : retryCount + 1,
+          'x-failure-reason': 'persistence-error',
+        });
+      }
+      channel.ack(message);
+    }
+
+    console.log(`Consuming events from ${queue}`);
+    await closed;
+  } finally {
+    await connection.close().catch(() => {});
+  }
+}
