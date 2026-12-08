@@ -8,6 +8,7 @@ const ingestion = process.env.TEST_INGESTION_URL ?? 'http://localhost:5001';
 const reporting = process.env.TEST_REPORT_URL ?? 'http://localhost:5004';
 const rabbitmq = process.env.TEST_RABBITMQ_URL;
 
+// Apply a timeout to each HTTP call and include the response body in assertion failures.
 async function request(url, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -24,6 +25,7 @@ const post = (url, body, headers) => request(url, {
   body: JSON.stringify(body),
 });
 
+// Retry assertions while asynchronous processing catches up, then surface the last failure.
 async function eventually(check) {
   const deadline = Date.now() + 40_000;
   while (true) {
@@ -54,6 +56,7 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
   )).data;
 
   const aliceEvent = { eventId, eventType: 'page_view' };
+  // Repeat Alice's delivery and reuse the same ID on Bob's account to test both parts of the unique key.
   await Promise.all([
     send(alice, aliceEvent),
     send(alice, aliceEvent),
@@ -61,6 +64,7 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
     send(bob, { eventId, eventType: 'user_signup' }),
   ]);
 
+  // Check each account's summary, chart breakdown, recent events, and visitor counts independently.
   async function checkReports() {
     const [aliceReport, bobReport] = await Promise.all([report(alice), report(bob)]);
     assert.equal(aliceReport.summary.totalEvents, 2);
@@ -78,6 +82,7 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
     assert.equal(bobReport.recentEvents[0].eventType, 'user_signup');
   }
 
+  // Ingestion responds before the worker finishes, so wait for the reports to reflect the writes.
   await eventually(checkReports);
   await send(alice, aliceEvent);
   await delay(1_000);

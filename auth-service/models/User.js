@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 
+// Define the shared users collection where auth stores the password hash, API key, and refresh token.
 const UserSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true },
     password: { type: String, required: true },

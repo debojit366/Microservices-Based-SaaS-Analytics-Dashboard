@@ -1,5 +1,6 @@
 import fetch from 'node-fetch';
 
+// This development script simulates traffic. The ingestion endpoint requires an API key, which this script currently does not supply.
 const INGESTION_URL = 'http://localhost:5001/api/v1/analytics/track';
 
 const EVENT_TYPES = ['page_view', 'click_button', 'add_to_cart', 'purchase_success', 'checkout_error'];
@@ -8,8 +9,10 @@ const BROWSERS = ['chrome', 'firefox', 'safari', 'edge'];
 
 console.log('🚀 [Mock Data Generator] Started simulating real-time user traffic...');
 
+// Choose one value from a sample list to vary the generated events.
 const getRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
+// Build and send one sample event, then log whether ingestion accepted it.
 async function sendMockEvent() {
     const payload = {
         eventType: getRandom(EVENT_TYPES),
@@ -38,4 +41,5 @@ async function sendMockEvent() {
     }
 }
 
+// Send another sample every 2.5 seconds while the script is running.
 setInterval(sendMockEvent, 2500);

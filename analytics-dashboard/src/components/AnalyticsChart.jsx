@@ -4,12 +4,15 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 const number = new Intl.NumberFormat();
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 
+// Show the daily event series beside a ranked list of event types for the selected date range.
 export default function AnalyticsChart({ chartData }) {
   const [selectedType, setSelectedType] = useState("");
   const ranked = Object.entries(chartData.eventDistribution ?? {}).sort(
     ([leftType, leftCount], [rightType, rightCount]) => rightCount - leftCount || leftType.localeCompare(rightType)
   );
+  // A date change can remove the selected event type. In that case, show the all-events trend.
   const activeType = ranked.some(([type]) => type === selectedType) ? selectedType : "";
+  // Use the per-day breakdown when an event type is selected. Display zero on days when it did not occur.
   const rows = chartData.labels.map((date, index) => ({
     date,
     count: activeType ? chartData.dailyEventBreakdown[index]?.[activeType] ?? 0 : chartData.events[index],

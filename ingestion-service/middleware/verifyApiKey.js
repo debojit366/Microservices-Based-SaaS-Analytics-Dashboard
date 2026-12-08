@@ -1,6 +1,7 @@
 import User from "../models/User.js";
 import redisClient from "../config/redis.js";
 
+// Resolve the incoming API key to an account. Try Redis first and use MongoDB on a cache miss.
 const verifyApiKey = async (req, res, next) => {
 
     const apiKey = req.header("x-api-key");
@@ -30,6 +31,7 @@ const verifyApiKey = async (req, res, next) => {
         });
     }
 
+    // Pass the resolved account ID to downstream handlers so the request body cannot choose its owner.
     const cacheData = {
         userId: user._id.toString()
     };

@@ -5,10 +5,12 @@ let pendingConnection;
 
 export function connectEventPublisher() {
   if (publisher) return Promise.resolve(publisher);
+  // Concurrent requests share the same connection attempt after startup or a disconnect.
   pendingConnection ??= openPublisher().finally(() => { pendingConnection = undefined; });
   return pendingConnection;
 }
 
+// Open a confirm channel and declare the durable queue before accepting event publishes.
 async function openPublisher() {
   const connection = await amqp.connect(process.env.RABBITMQ_URL || 'amqp://localhost:5672');
   connection.on('error', (error) => console.error('RabbitMQ connection:', error.message));
@@ -32,6 +34,7 @@ async function openPublisher() {
 export async function publishEvent(event) {
   const channel = await connectEventPublisher();
   const queue = process.env.QUEUE_NAME || 'analytics_events';
+  // The confirm callback tells us whether RabbitMQ accepted the publish.
   await new Promise((resolve, reject) => {
     channel.sendToQueue(queue, Buffer.from(JSON.stringify(event)), {
       persistent: true,

@@ -12,6 +12,7 @@ const redisClient = createClient({
 redisClient.on('error', (err) => console.error('❌ [Redis] Client Error:', err.message));
 redisClient.on('connect', () => console.log('🚀 [Redis] Connected to Redis successfully!'));
 
+// Open the client used by API-key validation and the shared rate limiter.
 export const connectRedis = async () => {
     if (!redisClient.isOpen) {
         await redisClient.connect();

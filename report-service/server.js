@@ -21,6 +21,7 @@ app.use("/api/v1", reportRoutes);
 
 const PORT = process.env.PORT || 5004;
 
+// Open the database connection before the reporting API starts listening.
 mongoose
   .connect(process.env.MONGO_URI)
   .then(() => {

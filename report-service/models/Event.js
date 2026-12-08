@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+// Read raw worker events for recent activity, account totals, and distinct visitor counts.
 const eventSchema = new mongoose.Schema(
   {
     userId: {

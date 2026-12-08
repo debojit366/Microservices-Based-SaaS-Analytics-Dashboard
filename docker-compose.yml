@@ -1,6 +1,7 @@
 services:
   mongo:
     image: mongo:latest
+    # The worker needs a replica set to commit the raw event and daily rollup together.
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     container_name: analytics_mongo
     restart: always
@@ -8,6 +9,7 @@ services:
       - "27018:27017"
     volumes:
       - mongo_data:/data/db
+    # Initialize the development replica set on first startup and wait for a writable primary.
     healthcheck:
       test:
         - CMD
@@ -24,6 +26,7 @@ services:
     networks:
       - analytics_network
 
+  # The broker holds events between ingestion and the analytics worker.
   rabbitmq:
     image: rabbitmq:3-management
     container_name: analytics_rabbitmq

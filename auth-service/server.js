@@ -21,6 +21,7 @@ app.use('/api/auth', authRoutes);
 
 const PORT = process.env.PORT || 5003;
 
+// Connect to MongoDB and Redis before opening the authentication HTTP port.
 async function startServer() {
     try {
         await connectDB();

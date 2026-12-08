@@ -5,6 +5,7 @@ import { persistEvent } from '../services/eventPersistenceService.js';
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 5_000;
 
+// Validate the broker payload and separate the account, event identity, visitor identity, and timestamp from metadata.
 function parseEvent(message) {
   const { eventType, userId, eventId, visitorId, timestamp, ...metadata } =
     JSON.parse(message.content.toString());
@@ -25,6 +26,7 @@ function parseEvent(message) {
   return { userId, eventId: eventId ?? legacyId(), visitorId, eventType: type, createdAt, metadata };
 }
 
+// Publish the original message to another queue and wait for RabbitMQ to confirm it.
 function forwardMessage(channel, queue, message, headers) {
   return new Promise((resolve, reject) => {
     channel.sendToQueue(queue, message.content, {
@@ -36,6 +38,7 @@ function forwardMessage(channel, queue, message, headers) {
   });
 }
 
+// Declare the main, retry, and dead-letter queues, then consume until the connection closes.
 export async function startEventConsumer() {
   const queue = process.env.QUEUE_NAME || 'analytics_events';
   const retryQueue = `${queue}.retry`;
@@ -49,6 +52,7 @@ export async function startEventConsumer() {
     channel.once('close', () => { void connection.close().catch(() => {}); });
     channel.on('error', (error) => console.error('RabbitMQ consumer:', error.message));
     await channel.assertQueue(queue, { durable: true });
+    // Failed deliveries wait here for five seconds, then RabbitMQ routes them back to the main queue.
     await channel.assertQueue(retryQueue, {
       durable: true,
       messageTtl: RETRY_DELAY_MS,
@@ -76,6 +80,7 @@ export async function startEventConsumer() {
       try {
         event = parseEvent(message);
       } catch {
+        // Malformed payloads will fail again, so send them straight to the dead-letter queue.
         await forwardMessage(channel, deadLetterQueue, message, {
           ...headers, 'x-failure-reason': 'invalid-event',
         });
@@ -86,6 +91,7 @@ export async function startEventConsumer() {
       try {
         await persistEvent(event);
       } catch (error) {
+        // Confirm the copy reached the retry or dead-letter queue before acknowledging the original.
         const exhausted = retryCount >= MAX_RETRIES;
         console.error('Event persistence failed:', error.message);
         await forwardMessage(channel, exhausted ? deadLetterQueue : retryQueue, message, {
@@ -94,6 +100,7 @@ export async function startEventConsumer() {
           'x-failure-reason': 'persistence-error',
         });
       }
+      // At this point MongoDB committed, the event was already counted, or RabbitMQ accepted the copy.
       channel.ack(message);
     }
 

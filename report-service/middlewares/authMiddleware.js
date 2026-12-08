@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 
+// Verify the bearer token before exposing its account claims to the report controller.
 export const authenticateUser = (req, res, next) => {
   try {
    

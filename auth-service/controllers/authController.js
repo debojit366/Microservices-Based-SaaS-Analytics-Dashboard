@@ -6,6 +6,7 @@ import redisClient from '../config/redis.js';
 
 
 
+// Sign a short-lived access token for API requests and a longer-lived refresh token for renewing the session.
 const generateTokens = (userId) => {
     const accessToken = jwt.sign(
         { userId },                          
@@ -24,6 +25,7 @@ const generateTokens = (userId) => {
 
 
 
+// Create an account with a hashed password and API key, then issue its first session tokens.
 export const signup = async (req, res) => {
     try {
         const { email, password } = req.body;
@@ -88,6 +90,7 @@ export const signup = async (req, res) => {
     }
 };
 
+// Verify the password against its stored hash and issue fresh tokens for the account.
 export const login = async (req, res) => {
     try {
         const { email, password } = req.body;
@@ -128,6 +131,7 @@ export const login = async (req, res) => {
     }
 };
 
+// Read the refresh cookie, verify it against the stored token, and rotate it when issuing fresh credentials.
 export const refresh = async (req, res) => {
     try {
         const refreshToken = req.cookies.refreshToken;  
@@ -161,6 +165,7 @@ export const refresh = async (req, res) => {
 };
 
 
+// Clear the account's stored refresh token when the cookie identifies an account, then clear the cookie.
 export const logout = async (req, res) => {
     try {
         const refreshToken = req.cookies.refreshToken;

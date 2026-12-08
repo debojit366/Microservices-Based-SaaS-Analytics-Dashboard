@@ -7,6 +7,7 @@ import StatCard from "../components/StatCard";
 
 const DAY_MS = 86_400_000;
 const dateLabel = (time) => new Date(time).toISOString().slice(0, 10);
+// Create an inclusive range of UTC dates. A seven-day range includes today and the preceding six days.
 const makeRange = (days) => {
   const now = Date.now();
   return { startDate: dateLabel(now - (days - 1) * DAY_MS), endDate: dateLabel(now) };
@@ -15,6 +16,7 @@ const number = new Intl.NumberFormat();
 const eventTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const buttonStyle = "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
 
+// Compare two equally long periods and handle a zero baseline without dividing by zero.
 function describeChange(current, previous) {
   if (previous === 0) return current === 0 ? "No events in the previous period" : "Up from 0 in the previous period";
   const percent = (current - previous) / previous;
@@ -22,6 +24,7 @@ function describeChange(current, previous) {
   return `${change.format(percent)} vs previous period`;
 }
 
+// Fetch account reports and render the date controls, summary metrics, charts, and recent activity.
 export default function Dashboard() {
   const [range, setRange] = useState(() => makeRange(7));
   const [report, setReport] = useState(null);
@@ -34,6 +37,7 @@ export default function Dashboard() {
 
   const { startDate, endDate } = range;
   const validRange = startDate && endDate && startDate <= endDate && Date.parse(endDate) - Date.parse(startDate) < 366 * DAY_MS;
+  // Only display a response for the current date range and manual refresh request.
   const reportKey = `${startDate}/${endDate}/${refresh}`;
 
   useEffect(() => {
@@ -59,17 +63,20 @@ export default function Dashboard() {
             : { key: reportKey, error: true });
         }
       } finally {
+        // Schedule the next poll after this request finishes so slow requests cannot overlap.
         if (!controller.signal.aborted) timer = setTimeout(load, 15_000);
       }
     }
 
     load();
     return () => {
+      // Stop polling when the date range changes or the user leaves the page.
       controller.abort();
       clearTimeout(timer);
     };
   }, [startDate, endDate, reportKey, validRange]);
 
+  // Copy the account's ingestion key and report whether the browser allowed clipboard access.
   async function copyKey() {
     try {
       await navigator.clipboard.writeText(apiKey);

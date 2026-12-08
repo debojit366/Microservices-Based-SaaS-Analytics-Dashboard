@@ -11,6 +11,7 @@ const API = axios.create({
 let isRefreshing = false;
 let failedQueue = [];
 
+// Release requests waiting on token refresh. They reuse the new token or receive the same failure.
 const processQueue = (error, token = null) => {
   failedQueue.forEach((promise) => {
     if (error) {
@@ -38,6 +39,7 @@ API.interceptors.request.use(
 API.interceptors.response.use(
   (response) => response,
   async (error) => {
+    // Keep the original request so it can be sent again after refreshing the session.
     const originalRequest = error.config;
 
     // Check if 401 and request was not already retried

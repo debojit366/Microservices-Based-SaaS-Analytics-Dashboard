@@ -2,12 +2,14 @@ import reportService from "../services/reportService.js";
 
 const DAY_MS = 86_400_000;
 
+// Accept a real calendar date in YYYY-MM-DD format and convert it to a UTC timestamp.
 function parseDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date.getTime() : NaN;
 }
 
+// Validate the selected dates and build the report for the account identified by the JWT.
 export const getReport = async (req, res) => {
   try {
     const now = Date.now();

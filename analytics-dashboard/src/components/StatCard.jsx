@@ -1,3 +1,4 @@
+// Render one metric with a localized number, icon, and optional comparison or explanation.
 export default function StatCard({ title, value, icon: Icon, color, detail }) {
   return (
     <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between">

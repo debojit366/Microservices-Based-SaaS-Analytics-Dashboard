@@ -2,14 +2,16 @@ import mongoose from 'mongoose';
 import DailyAggregation from '../models/DailyAggregation.js';
 import Event from '../models/Event.js';
 
+// Rebuild account-specific daily totals from raw events saved before the rollup format changed.
 export default async function backfillDailyAggregations() {
   await DailyAggregation.createIndexes();
 
   const migrations = mongoose.connection.collection('migrations');
   const migration = { _id: 'user-daily-aggregations' };
+  // A completion record skips this rebuild on future worker restarts.
   if (await migrations.findOne(migration)) return;
 
-  // Rebuild before the worker starts consuming queued events.
+  // Count historical raw events by account, UTC date, and event type before live consumption starts.
   await Event.aggregate([
     { $match: { userId: { $type: 'objectId' }, createdAt: { $type: 'date' }, eventType: { $type: 'string' } } },
     {
@@ -50,6 +52,7 @@ export default async function backfillDailyAggregations() {
       $merge: {
         into: DailyAggregation.collection.name,
         on: ['userId', 'date'],
+        // Replace totals so restarting midway through the rebuild cannot double-count a day.
         whenMatched: 'replace',
         whenNotMatched: 'insert',
       },

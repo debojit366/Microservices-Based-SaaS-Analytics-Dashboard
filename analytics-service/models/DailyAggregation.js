@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 
+// Store one rollup per account and UTC date. The compound index below enforces that rule.
 const dailyAggregationSchema = new mongoose.Schema(
   {
     userId: {
@@ -37,6 +38,7 @@ dailyAggregationSchema.index({ userId: 1, date: 1 }, { unique: true });
 const TRACKED_FOR_USERS_TODAY = ['login', 'user_signup'];
 
 dailyAggregationSchema.statics.incrementForEvent = async function (eventType, userId, eventDate, session) {
+  // Use the event's UTC date so delayed processing still counts toward the day it happened.
   const dateStr = eventDate.toISOString().split('T')[0]; // 'YYYY-MM-DD'
 
   const update = {
@@ -54,10 +56,12 @@ dailyAggregationSchema.statics.incrementForEvent = async function (eventType, us
     update.$addToSet = { usersTodayIds: userId };
   }
 
+  // Create this account's daily document if needed. The session joins the raw event transaction.
   return this.updateOne({ userId, date: dateStr }, update, { upsert: true, session });
 
 };
 
+// Expose the size of the legacy account activity list as a computed response field.
 dailyAggregationSchema.virtual('usersToday').get(function () {
   return this.usersTodayIds?.length || 0;
 });

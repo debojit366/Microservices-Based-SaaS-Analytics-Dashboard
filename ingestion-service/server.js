@@ -14,11 +14,13 @@ app.use(cors());
 
 app.use('/api/v1/analytics', eventRoutes);
 
+// Send a consistent HTTP error when an exception reaches Express error handling.
 app.use((err, req, res, next) => {
     console.error('💥 Unhandled Exception:', err.stack);
     res.status(500).json({ error: 'Something broke globally!' });
 });
 
+// Connect to Redis, RabbitMQ, and MongoDB before accepting event requests.
 const startServer = async () => {
     try {
         await connectRedis();   

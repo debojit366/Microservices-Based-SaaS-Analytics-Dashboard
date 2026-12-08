@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 const API_BASE = "http://localhost:5003/api/auth";
 
+// Use one form for login and signup. Both return an access token and API key on success.
 export default function AuthPage() {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
@@ -13,12 +14,14 @@ export default function AuthPage() {
   const [error, setError] = useState("");
   const navigate = useNavigate();
 
+  // Clear the previous error and hide the password when switching between login and signup.
   const resetFormState = (newMode) => {
     setMode(newMode);
     setError("");
     setShowPassword(false);
   };
 
+  // Send the credentials to the selected auth endpoint and allow the browser to receive the refresh cookie.
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");

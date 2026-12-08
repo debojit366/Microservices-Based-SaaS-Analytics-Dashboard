@@ -8,13 +8,16 @@ const dateLabel = (time) => new Date(time).toISOString().slice(0, 10);
 class ReportService {
  
   getRecentEvents(userId) {
+    // Read committed events directly so recent activity does not depend on a separate cache write.
     return Event.find({ userId }).sort({ createdAt: -1 }).limit(100).lean();
   }
 
+  // Combine account-scoped rollups and raw events into the dashboard response.
   async getReport(userId, startDate, endDate) {
     const today = new Date().toISOString().split("T")[0];
     const start = Date.parse(startDate);
     const dayCount = (Date.parse(endDate) - start) / DAY_MS + 1;
+    // Compare against the immediately preceding period with the same number of UTC days.
     const previousStart = dateLabel(start - dayCount * DAY_MS);
     const previousEnd = dateLabel(start - DAY_MS);
 
@@ -26,6 +29,7 @@ class ReportService {
         DailyAggregation.getRange(userId, previousStart, previousEnd),
         Event.countDocuments({ userId }), 
         this.getRecentEvents(userId),
+        // Group by visitor across the full selected range so repeat visits count once.
         Event.aggregate([
           { $match: {
             userId: new Types.ObjectId(userId),
@@ -48,6 +52,7 @@ class ReportService {
     }
 
     const daysByDate = new Map(rangeData.map((day) => [day.date, day]));
+    // Generate every date in the range so the chart shows zero for days without a rollup.
     const labels = Array.from({ length: dayCount }, (_, index) => dateLabel(start + index * DAY_MS));
     const days = labels.map((date) => daysByDate.get(date));
 
