@@ -67,6 +67,22 @@ flowchart LR
 4. After the transaction commits, the worker acknowledges the delivery. A failed write gets up to three delayed retries through `analytics_events.retry`. An invalid message or a failure after the last retry goes to `analytics_events.dead-letter`.
 5. [`reportService.js`](report-service/services/reportService.js) uses the account ID from the verified access token to query MongoDB. [`Dashboard.jsx`](analytics-dashboard/src/pages/Dashboard.jsx) polls that report and renders it using React and Recharts.
 
+## Recover a failed event
+
+After fixing a database or worker issue, inspect the failed deliveries from the project root.
+
+```sh
+docker compose exec analytics-service npm run dead-letters -- inspect --limit 10
+```
+
+Copy the `userId` and `eventId` from the row marked `persistence-error`, then replay that event.
+
+```sh
+docker compose exec analytics-service npm run dead-letters -- replay --user-id ACCOUNT_ID --event-id EVENT_ID
+```
+
+The command searches the first 25 available messages by default. Use `--limit` to scan a larger batch. Inspection returns the messages to the dead-letter queue. Replay preserves the account, event ID, and timestamp, resets the retry count, and removes the original only after RabbitMQ confirms it reached the main queue. Use the dashboard report to verify the worker processed the replay. Messages marked `invalid-event` remain available for investigation.
+
 ## What MongoDB stores
 
 | Data | How it is used |
