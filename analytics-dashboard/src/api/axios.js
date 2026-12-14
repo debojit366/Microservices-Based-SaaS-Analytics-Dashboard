@@ -1,6 +1,7 @@
 import axios from "axios";
 
-const BASE_URL = "http://localhost:5004/api/v1";
+const BASE_URL = import.meta.env.DEV ? "http://localhost:5004/api/v1" : "/api/v1";
+const AUTH_URL = import.meta.env.DEV ? "http://localhost:5003/api/auth" : "/api/auth";
 
 const API = axios.create({
   baseURL: BASE_URL,
@@ -61,7 +62,7 @@ API.interceptors.response.use(
 
       try {
         const res = await axios.post(
-          "http://localhost:5003/api/auth/refresh",
+          `${AUTH_URL}/refresh`,
           {},
           { withCredentials: true }
         );

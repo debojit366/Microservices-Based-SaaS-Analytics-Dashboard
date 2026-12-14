@@ -12,11 +12,12 @@ dotenv.config();
 const app = express();
 app.use(cookieParser());
 app.use(cors({
-    origin: true,
+    origin: process.env.FRONTEND_ORIGIN || true,
     credentials: true,
 }));
 app.use(express.json());
 app.use(express.static('public'));
+app.get('/healthz', (_req, res) => res.sendStatus(200));
 app.use('/api/auth', authRoutes);
 
 const PORT = process.env.PORT || 5003;

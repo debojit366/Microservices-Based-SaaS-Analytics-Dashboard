@@ -16,6 +16,14 @@ Compose includes development signing secrets. To set your own, define `JWT_ACCES
 
 Use `docker compose logs -f ingestion-service analytics-service report-service` to check service startup and processing errors. Use `docker compose down` to stop the stack and keep the database volume.
 
+## Deploy the backend
+
+Use the [Render Blueprint](render.yaml) to deploy one free web service for the APIs and worker and a free internal Key Value instance for the API-key cache and rate limits. The web service sleeps after 15 minutes without inbound traffic, which also pauses the worker until the next request.
+
+1. Create a MongoDB Atlas free cluster and a CloudAMQP Little Lemur RabbitMQ instance. Give the Atlas database user `readWrite` access to `analytics_db` and allow the Render service's outbound addresses in Atlas.
+2. Connect this repository to a new Blueprint in Render. Provide `MONGO_URI` including the `/analytics_db` database and `RABBITMQ_URL` using the CloudAMQP `amqps://` connection URL. Render generates the JWT secrets and configures the Redis connection.
+3. In the Vercel project, use `analytics-dashboard` as the project root. Set `BACKEND_ORIGIN` to the `https://…onrender.com` origin, then redeploy. The dashboard sends sign-in and report requests through Vercel rewrites. Send tracking requests directly to the Render backend at `/api/v1/analytics/track`.
+
 ## Send your first event
 
 In PowerShell, replace `YOUR_API_KEY` with the key from the dashboard.

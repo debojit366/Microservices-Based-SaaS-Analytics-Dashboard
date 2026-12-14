@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: saas-analytics-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/render/Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: saas-analytics-cache
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: FRONTEND_ORIGIN
+        value: https://microservices-based-saa-s-analytics.vercel.app
+
+  - type: keyvalue
+    name: saas-analytics-cache
+    plan: free
+    region: singapore
+    ipAllowList: []

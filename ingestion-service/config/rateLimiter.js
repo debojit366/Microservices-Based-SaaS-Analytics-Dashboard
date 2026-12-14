@@ -4,6 +4,9 @@ import redisClient from './redis.js';
 
 // Allow ten requests per minute per client IP by default. Redis shares the counters across ingestion instances.
 export const apiRateLimiter = rateLimit({
+    ...(process.env.RATE_LIMIT_BY_ACCOUNT === '1' && {
+        keyGenerator: (req) => req.user.userId,
+    }),
     store: new RedisStore({
         // Translate rate-limit operations into commands sent through the shared Redis client.
         sendCommand: async (...args) => {

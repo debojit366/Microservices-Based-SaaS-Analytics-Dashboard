@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Eye, EyeOff, Loader2, KeyRound } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-const API_BASE = "http://localhost:5003/api/auth";
+const API_BASE = import.meta.env.DEV ? "http://localhost:5003/api/auth" : "/api/auth";
 
 // Use one form for login and signup. Both return an access token and API key on success.
 export default function AuthPage() {

@@ -1,0 +1,28 @@
+{
+	admin off
+}
+
+http://:{$PORT:10000} {
+	handle /healthz {
+		reverse_proxy 127.0.0.1:5003
+	}
+
+	@auth path /api/auth/*
+	handle @auth {
+		header Cache-Control "no-store"
+		reverse_proxy 127.0.0.1:5003
+	}
+
+	handle /api/v1/reports {
+		header Cache-Control "no-store"
+		reverse_proxy 127.0.0.1:5004
+	}
+
+	handle /api/v1/analytics/track {
+		reverse_proxy 127.0.0.1:5001
+	}
+
+	handle {
+		respond 404
+	}
+}
