@@ -22,7 +22,7 @@ Use the [Render Blueprint](render.yaml) to deploy one free web service for the A
 
 1. Create a MongoDB Atlas free cluster and a CloudAMQP Little Lemur RabbitMQ instance. Give the Atlas database user `readWrite` access to `analytics_db` and allow the Render service's outbound addresses in Atlas.
 2. Connect this repository to a new Blueprint in Render. Provide `MONGO_URI` including the `/analytics_db` database and `RABBITMQ_URL` using the CloudAMQP `amqps://` connection URL. Render generates the JWT secrets and configures the Redis connection.
-3. In the Vercel project, use `analytics-dashboard` as the project root. Set `BACKEND_ORIGIN` to the `https://…onrender.com` origin, then redeploy. The dashboard sends sign-in and report requests through Vercel rewrites. Send tracking requests directly to the Render backend at `/api/v1/analytics/track`.
+3. In the Vercel project, use `analytics-dashboard` as the project root. If deploying to a new Render service, update the API destinations in `analytics-dashboard/vercel.json` to its HTTPS origin and redeploy. The dashboard sends sign-in and report requests through Vercel rewrites. Send tracking requests directly to the Render backend at `/api/v1/analytics/track`.
 
 ## Send your first event
 

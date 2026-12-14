@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/auth/:path*",
+      "destination": "https://saas-analytics-backend-xvzk.onrender.com/api/auth/:path*"
+    },
+    {
+      "source": "/api/v1/reports",
+      "destination": "https://saas-analytics-backend-xvzk.onrender.com/api/v1/reports"
+    },
+    { "source": "/auth", "destination": "/index.html" },
+    { "source": "/dashboard", "destination": "/index.html" }
+  ]
+}
