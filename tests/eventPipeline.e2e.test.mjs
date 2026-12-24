@@ -55,6 +55,11 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
     { headers: { Authorization: `Bearer ${account.accessToken}` } },
   )).data;
 
+  const traces = async (account) => (await request(
+    `${reporting}/api/v1/event-traces?status=stored&eventId=${eventId}`,
+    { headers: { Authorization: `Bearer ${account.accessToken}` } },
+  )).data;
+
   const aliceEvent = { eventId, eventType: 'page_view' };
   // Repeat Alice's delivery and reuse the same ID on Bob's account to test both parts of the unique key.
   await Promise.all([
@@ -84,6 +89,20 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
 
   // Ingestion responds before the worker finishes, so wait for the reports to reflect the writes.
   await eventually(checkReports);
+  await eventually(async () => {
+    const [aliceTraces, bobTraces] = await Promise.all([traces(alice), traces(bob)]);
+    assert.equal(aliceTraces.length, 2);
+    assert.equal(bobTraces.length, 1);
+    assert.equal(bobTraces[0].eventType, 'user_signup');
+    assert.notEqual(aliceTraces[0]._id, aliceTraces[1]._id);
+    for (const trace of aliceTraces) {
+      assert.equal(trace.eventType, 'page_view');
+      assert.equal(trace.status, 'stored');
+      assert.equal(trace.attempts[0].attempt, 1);
+      assert.ok(trace.attempts[0].processingMs >= 0);
+      assert.ok(Date.parse(trace.attempts[0].finishedAt) >= Date.parse(trace.acceptedAt));
+    }
+  });
   await send(alice, aliceEvent);
   await delay(1_000);
   await checkReports();

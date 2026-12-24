@@ -1,18 +1,17 @@
-import { useState } from "react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useId, useState } from "react";
+import { Activity, BarChart3 } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 const number = new Intl.NumberFormat();
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 
-// Show the daily event series beside a ranked list of event types for the selected date range.
 export default function AnalyticsChart({ chartData }) {
   const [selectedType, setSelectedType] = useState("");
+  const fillId = useId();
   const ranked = Object.entries(chartData.eventDistribution ?? {}).sort(
     ([leftType, leftCount], [rightType, rightCount]) => rightCount - leftCount || leftType.localeCompare(rightType)
   );
-  // A date change can remove the selected event type. In that case, show the all-events trend.
   const activeType = ranked.some(([type]) => type === selectedType) ? selectedType : "";
-  // Use the per-day breakdown when an event type is selected. Display zero on days when it did not occur.
   const rows = chartData.labels.map((date, index) => ({
     date,
     count: activeType ? chartData.dailyEventBreakdown[index]?.[activeType] ?? 0 : chartData.events[index],
@@ -20,59 +19,54 @@ export default function AnalyticsChart({ chartData }) {
   const total = ranked.reduce((sum, [, count]) => sum + count, 0);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="trend-heading">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 id="trend-heading" className="font-semibold">Daily event trend</h2>
-            <p className="mt-1 text-sm text-slate-500">Event counts by UTC day</p>
-          </div>
-          <label className="grid gap-1 text-xs font-medium text-slate-600">
-            Event type
-            <select className="max-w-56 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" value={activeType}
-              onChange={(event) => setSelectedType(event.target.value)}>
-              <option value="">All events</option>
-              {ranked.map(([type]) => <option key={type} value={type}>{type}</option>)}
-            </select>
-          </label>
+    <div className="chart-grid">
+      <section className="panel chart-panel" aria-labelledby="trend-heading">
+        <div className="panel-heading">
+          <div><h2 id="trend-heading">Event trend</h2><p>Daily event counts</p></div>
+          <select className="control" aria-label="Trend event type" value={activeType} onChange={(event) => setSelectedType(event.target.value)}>
+            <option value="">All events</option>
+            {ranked.map(([type]) => <option key={type} value={type}>{type}</option>)}
+          </select>
         </div>
         {total ? (
-          <div className="mt-6 h-64">
+          <div className="trend">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={rows} margin={{ right: 12 }}>
-                <CartesianGrid vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="date" tickFormatter={(date) => shortDate.format(new Date(date))} minTickGap={24} tick={{ fontSize: 12 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} width={48} />
-                <Tooltip labelFormatter={(date) => `${date} UTC`} />
-                <Line type="linear" dataKey="count" name={activeType || "All events"} stroke="#4f46e5" strokeWidth={2.5}
-                  dot={rows.length === 1} isAnimationActive={false} />
-              </LineChart>
+              <AreaChart data={rows} margin={{ top: 14, right: 16, bottom: 0, left: 0 }}>
+                <defs>
+                  <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0%" stopColor="#399570" stopOpacity={0.24} />
+                    <stop offset="100%" stopColor="#399570" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid vertical={false} stroke="#e7ebe5" strokeDasharray="4 4" />
+                <XAxis axisLine={false} tickLine={false} tickMargin={9} dataKey="date"
+                  tickFormatter={(date) => shortDate.format(new Date(date))} minTickGap={22} tick={{ fontSize: 11, fill: "#56675d" }} />
+                <YAxis axisLine={false} tickLine={false} tickMargin={6} allowDecimals={false}
+                  tick={{ fontSize: 11, fill: "#56675d" }} width={46} tickFormatter={(value) => Intl.NumberFormat(undefined, { notation: "compact" }).format(value)} />
+                <Tooltip labelFormatter={(date) => `${date} UTC`} formatter={(value) => number.format(value)}
+                  contentStyle={{ borderRadius: 12, border: "1px solid #dde6dd", boxShadow: "0 8px 30px #16362714" }} />
+                <Area type="linear" dataKey="count" name={activeType || "All events"} stroke="#287857" strokeWidth={2.5}
+                  fill={`url(#${fillId})`} dot={rows.length === 1} activeDot={{ r: 5 }} isAnimationActive={false} />
+              </AreaChart>
             </ResponsiveContainer>
           </div>
-        ) : <p className="grid h-64 place-items-center text-sm text-slate-500">No events in this date range.</p>}
+        ) : <div className="empty chart-empty"><Activity size={24} /><p>No events in this date range.</p></div>}
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="top-heading">
-        <h2 id="top-heading" className="font-semibold">Top events</h2>
-        <p className="mt-1 text-sm text-slate-500">Select an event to see its daily trend</p>
+      <section className="panel chart-panel" aria-labelledby="top-heading">
+        <div className="panel-heading"><div><h2 id="top-heading">Top event types</h2><p>Select a type to see its trend</p></div></div>
         {total ? (
-          <ol className="mt-4 space-y-1">
+          <ol className="ranked-events">
             {ranked.slice(0, 5).map(([type, count]) => (
               <li key={type}>
-                <button type="button" onClick={() => setSelectedType(type === activeType ? "" : type)} aria-pressed={type === activeType}
-                  className={`w-full rounded-lg p-2 text-left text-sm hover:bg-slate-50 ${type === activeType ? "bg-indigo-50" : ""}`}>
-                  <span className="flex items-baseline justify-between gap-3">
-                    <span className="truncate font-medium" title={type}>{type}</span>
-                    <span className="shrink-0 tabular-nums text-slate-600">{number.format(count)} · {Math.round(count / total * 100)}%</span>
-                  </span>
-                  <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-                    <span className="block h-full rounded-full bg-indigo-500" style={{ width: `${count / total * 100}%` }} />
-                  </span>
+                <button type="button" aria-pressed={type === activeType} onClick={() => setSelectedType(type === activeType ? "" : type)}>
+                  <span className="rank-label"><span title={type}>{type}</span><span>{number.format(count)} <small>{Math.round(count / total * 100)}%</small></span></span>
+                  <span className="rank-track" aria-hidden="true"><span style={{ width: `${count / total * 100}%` }} /></span>
                 </button>
               </li>
             ))}
           </ol>
-        ) : <p className="mt-6 text-sm text-slate-500">No event types to rank.</p>}
+        ) : <div className="empty chart-empty"><BarChart3 size={24} /><p>No event types to rank.</p></div>}
       </section>
     </div>
   );

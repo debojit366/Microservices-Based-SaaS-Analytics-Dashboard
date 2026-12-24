@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import amqp from 'amqplib';
 import { persistEvent } from '../services/eventPersistenceService.js';
 
+import { writeTrace } from '../config/eventTrace.js';
+
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 5_000;
 
@@ -79,6 +81,8 @@ export async function startEventConsumer() {
       const headers = message.properties.headers ?? {};
       const retryCount = Number.isInteger(headers['x-retry-count']) ? headers['x-retry-count'] : 0;
       const requestId = message.properties.correlationId;
+      const startedAt = new Date();
+      const attempt = retryCount + 1;
       let event;
       try {
         event = parseEvent(message);
@@ -87,22 +91,35 @@ export async function startEventConsumer() {
         await forwardMessage(channel, deadLetterQueue, message, {
           ...headers, 'x-failure-reason': 'invalid-event',
         });
+        await writeTrace(requestId, { $set: { workerStatus: 'dead_lettered' }, $push: {
+          attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), status: 'dead_lettered', reason: 'invalid-event' }], $slice: -20 },
+        } });
         logger.warn({ requestId }, 'Invalid event sent to dead-letter queue');
         channel.ack(message);
         return;
       }
 
+      await writeTrace(requestId, { $set: { workerStatus: 'processing', processingStartedAt: startedAt } });
+      const persistenceStarted = performance.now();
       try {
         await persistEvent(event);
+        await writeTrace(requestId, { $set: { workerStatus: 'stored' }, $push: {
+          attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), processingMs: Math.round(performance.now() - persistenceStarted), status: 'stored' }], $slice: -20 },
+        } });
         logger.debug({ requestId, eventId: event.eventId }, 'Event processed');
       } catch (error) {
         // Confirm the copy reached the retry or dead-letter queue before acknowledging the original.
+        const processingMs = Math.round(performance.now() - persistenceStarted);
         const exhausted = retryCount >= MAX_RETRIES;
         await forwardMessage(channel, exhausted ? deadLetterQueue : retryQueue, message, {
           ...headers,
           'x-retry-count': exhausted ? retryCount : retryCount + 1,
           'x-failure-reason': 'persistence-error',
         });
+        const status = exhausted ? 'dead_lettered' : 'retrying';
+        await writeTrace(requestId, { $set: { workerStatus: status }, $push: {
+          attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), processingMs, status, reason: 'persistence-error' }], $slice: -20 },
+        } });
         const context = { err: error, requestId, eventId: event.eventId, retryCount };
         if (exhausted) logger.error(context, 'Event sent to dead-letter queue');
         else logger.warn(context, 'Event scheduled for retry');

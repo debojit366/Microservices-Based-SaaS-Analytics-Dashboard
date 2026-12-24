@@ -79,6 +79,12 @@ flowchart LR
 4. After the transaction commits, the worker acknowledges the delivery. A failed write gets up to three delayed retries through `analytics_events.retry`. An invalid message or a failure after the last retry goes to `analytics_events.dead-letter`.
 5. [`reportService.js`](report-service/services/reportService.js) uses the account ID from the verified access token to query MongoDB. [`Dashboard.jsx`](analytics-dashboard/src/pages/Dashboard.jsx) polls that report and renders it using React and Recharts.
 
+## Inspect event traces
+
+Open **Event traces** in the dashboard to see the latest 50 matching tracking requests from the past seven days. Expand a row for the request ID, initial queue wait (publish start to worker receipt), latest persistence time, accepted-to-stored latency, and retry or failure details. Filter by status to find queue publish failures and dead-lettered events.
+
+Tracing starts with new, validated tracking requests. Filter by event ID to see multiple client requests for the same event and compare their request traces. Rows are account-scoped and expire after seven days.
+
 ## Recover a failed event
 
 After fixing a database or worker issue, inspect the failed deliveries from the project root.

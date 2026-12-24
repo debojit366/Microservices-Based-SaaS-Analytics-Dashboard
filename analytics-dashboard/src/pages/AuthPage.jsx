@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Eye, EyeOff, Loader2, KeyRound } from "lucide-react";
+import { Activity, ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 const API_BASE = import.meta.env.DEV ? "http://localhost:5003/api/auth" : "/api/auth";
+const bars = [23, 31, 26, 42, 38, 50, 46, 66, 59, 74, 67, 92, 80, 96];
 
-// Use one form for login and signup. Both return an access token and API key on success.
 export default function AuthPage() {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
@@ -13,172 +13,81 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const signingUp = mode === "signup";
 
-  // Clear the previous error and hide the password when switching between login and signup.
-  const resetFormState = (newMode) => {
-    setMode(newMode);
+  function changeMode(next) {
+    setMode(next);
     setError("");
     setShowPassword(false);
-  };
+  }
 
-  // Send the credentials to the selected auth endpoint and allow the browser to receive the refresh cookie.
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  async function handleSubmit(event) {
+    event.preventDefault();
     setError("");
     setLoading(true);
-
     try {
-      const endpoint = mode === "signup" ? "/signup" : "/login";
-
-      const res = await fetch(`${API_BASE}${endpoint}`, {
+      const res = await fetch(`${API_BASE}/${mode}`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ email, password }),
       });
-
       const data = await res.json();
-
       if (!res.ok || !data.success) {
-        setError(data.error || "Authentication failed. Please check your details.");
+        setError(data.error || "Authentication failed. Check your details and try again.");
         return;
       }
-
-      // Store auth tokens
       if (data.accessToken) localStorage.setItem("accessToken", data.accessToken);
       if (data.apiKey) localStorage.setItem("apiKey", data.apiKey);
-
-      // Redirect to dashboard
       navigate("/dashboard", { replace: true });
     } catch {
-      setError("Network connectivity issue. Please check if the authentication service is online.");
+      setError("Could not reach the authentication service. Try again.");
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center px-4 relative overflow-hidden selection:bg-indigo-500/30 selection:text-indigo-200">
-      {/* Background glow effects */}
-      <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] rounded-full bg-indigo-900/10 blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] rounded-full bg-violet-900/10 blur-[120px] pointer-events-none" />
-
-      <div className="w-full max-w-md z-10">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center mb-8 text-center">
-          <div className="h-12 w-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 mb-4 ring-1 ring-white/10">
-            <KeyRound className="h-6 w-6 text-white" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-100">
-            Analytics Dashboard
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Access secure telemetry data and endpoint tokens
-          </p>
+    <main className="auth-layout">
+      <div className="auth-story">
+        <div className="brand"><span className="brand-mark"><Activity size={21} /></span> Event Analytics</div>
+        <div className="auth-story-copy">
+          <h2>See what happens in your product.</h2>
+          <p>Track events, compare periods, and follow recent activity from one dashboard.</p>
         </div>
-
-        {/* Form Card */}
-        <div className="bg-slate-900 border border-slate-800/80 rounded-2xl shadow-2xl p-8 backdrop-blur-md">
-          {/* Tabs */}
-          <div className="grid grid-cols-2 bg-slate-950 border border-slate-800/50 rounded-xl p-1 mb-8">
-            <button
-              type="button"
-              onClick={() => resetFormState("login")}
-              className={`py-2.5 text-sm font-medium rounded-lg transition-all duration-200 ${
-                mode === "login"
-                  ? "bg-slate-800 text-slate-100 shadow-sm border border-slate-700/50"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Log In
-            </button>
-            <button
-              type="button"
-              onClick={() => resetFormState("signup")}
-              className={`py-2.5 text-sm font-medium rounded-lg transition-all duration-200 ${
-                mode === "signup"
-                  ? "bg-slate-800 text-slate-100 shadow-sm border border-slate-700/50"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {/* Email Field */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                Email Address
-              </label>
-              <input
-                type="email"
-                placeholder="name@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition duration-150 text-sm"
-                required
-              />
-            </div>
-
-            {/* Password Field */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-4 pr-11 py-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition duration-150 text-sm"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition"
-                  tabIndex="-1"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-medium py-3 rounded-xl transition shadow-lg shadow-indigo-600/10 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center text-sm gap-2"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Authenticating...
-                </>
-              ) : mode === "login" ? (
-                "Log In"
-              ) : (
-                "Create Account"
-              )}
-            </button>
-          </form>
-
-          {/* Error Message */}
-          {error && (
-            <div className="mt-5 bg-rose-950/40 border border-rose-900/50 text-rose-300 rounded-xl p-3.5 text-xs font-medium leading-relaxed">
-              {error}
-            </div>
-          )}
+        <div className="auth-bars" aria-hidden="true">
+          {bars.map((height, index) => <span key={index} style={{ height: `${height}%` }} />)}
         </div>
       </div>
-    </div>
+      <div className="auth-form-area">
+        <section className="auth-form" aria-labelledby="auth-title">
+          <div className="segments" role="group" aria-label="Authentication mode">
+            <button type="button" disabled={loading} aria-pressed={!signingUp} onClick={() => changeMode("login")}>Sign in</button>
+            <button type="button" disabled={loading} aria-pressed={signingUp} onClick={() => changeMode("signup")}>Create account</button>
+          </div>
+          <h1 id="auth-title">{signingUp ? "Create your account" : "Sign in to your dashboard"}</h1>
+          <form onSubmit={handleSubmit}>
+            <label htmlFor="email">Email address</label>
+            <input id="email" name="email" type="email" autoComplete="email" placeholder="you@company.com" value={email}
+              onChange={(event) => setEmail(event.target.value)} required />
+            <label htmlFor="password">Password</label>
+            <div className="password-field">
+              <input id="password" name="password" type={showPassword ? "text" : "password"}
+                autoComplete={signingUp ? "new-password" : "current-password"} value={password}
+                onChange={(event) => setPassword(event.target.value)} required />
+              <button type="button" aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+            {error && <p className="notice" role="alert">{error}</p>}
+            <button className="submit" type="submit" disabled={loading}>
+              {loading ? "Please wait…" : signingUp ? "Create account" : "Sign in"}
+              {loading ? <LoaderCircle size={18} className="spinner" /> : <ArrowRight size={18} />}
+            </button>
+          </form>
+        </section>
+      </div>
+    </main>
   );
 }

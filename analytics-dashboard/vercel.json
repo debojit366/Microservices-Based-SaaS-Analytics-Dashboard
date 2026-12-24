@@ -9,6 +9,10 @@
       "source": "/api/v1/reports",
       "destination": "https://saas-analytics-backend-xvzk.onrender.com/api/v1/reports"
     },
+    {
+      "source": "/api/v1/event-traces",
+      "destination": "https://saas-analytics-backend-xvzk.onrender.com/api/v1/event-traces"
+    },
     { "source": "/auth", "destination": "/index.html" },
     { "source": "/dashboard", "destination": "/index.html" }
   ]
