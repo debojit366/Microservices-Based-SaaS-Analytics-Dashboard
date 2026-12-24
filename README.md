@@ -18,7 +18,7 @@ Ingestion allows 1,200 requests per minute per account in Compose and on Render.
 
 Over a 15-minute window, signup allows 20 attempts per client IP. Login allows 60 attempts per client IP and 10 attempts per email address. These limits are shared through Redis.
 
-Use `docker compose logs -f ingestion-service analytics-service report-service` to check service startup and processing errors. Use `docker compose down` to stop the stack and keep the database volume.
+The APIs and worker write JSON logs to stdout. Follow them with `docker compose logs -f auth-service ingestion-service analytics-service report-service`. Set `LOG_LEVEL=debug` in Compose or Render to include successful event processing. Match the `X-Request-Id` response header to the API log and the `requestId` field in the worker log to trace an event. HTTP logs omit headers, query strings, and bodies. Use `docker compose down` to stop the stack and keep the database volume.
 
 ## Deploy the backend
 

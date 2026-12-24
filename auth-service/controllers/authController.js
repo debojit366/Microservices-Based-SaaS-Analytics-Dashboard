@@ -90,7 +90,7 @@ export const signup = async (req, res) => {
             apiKey
         });
     } catch (err) {
-        console.error(err);
+        req.log.error({ err }, 'Signup failed');
         res.status(500).json({
             success: false,
             error: "Internal server error"
@@ -132,7 +132,7 @@ export const login = async (req, res) => {
 
         res.json({ success: true, accessToken, apiKey: user.apiKey });
     } catch (err) {
-        console.error('❌ [Login Error]:', err.message);
+        req.log.error({ err }, 'Login failed');
         res.status(500).json({ success: false, error: 'Internal server error' });
     }
 };
@@ -189,6 +189,7 @@ export const logout = async (req, res) => {
         res.clearCookie('refreshToken', refreshCookieOptions);
         res.json({ success: true, message: 'Logged out' });
     } catch (err) {
+        req.log.error({ err }, 'Logout failed');
         res.status(500).json({ success: false, error: 'Internal server error' });
     }
 };

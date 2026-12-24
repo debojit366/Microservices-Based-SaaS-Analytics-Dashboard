@@ -32,7 +32,7 @@ export const limitAuthAttempts = (action, ipLimit) => async (req, res, next) => 
 
         next();
     } catch (error) {
-        console.error('Auth rate limiter failed:', error.message);
+        req.log.error({ err: error }, 'Auth rate limiter failed');
         res.status(503).json({ success: false, error: 'Authentication temporarily unavailable' });
     }
 };

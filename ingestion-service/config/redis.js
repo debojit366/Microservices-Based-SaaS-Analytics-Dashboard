@@ -1,3 +1,4 @@
+import { logger } from './logger.js';
 import { createClient } from 'redis';
 import dotenv from 'dotenv';
 
@@ -9,8 +10,8 @@ const redisClient = createClient({
     url: REDIS_URL
 });
 
-redisClient.on('error', (err) => console.error('❌ [Redis] Client Error:', err.message));
-redisClient.on('connect', () => console.log('🚀 [Redis] Connected to Redis successfully!'));
+redisClient.on('error', (err) => logger.error({ err }, 'Redis client error'));
+redisClient.on('connect', () => logger.info('Redis connected'));
 
 // Open the client used by API-key validation and the shared rate limiter.
 export const connectRedis = async () => {

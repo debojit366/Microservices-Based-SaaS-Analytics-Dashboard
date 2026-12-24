@@ -33,10 +33,11 @@ export async function trackEvent(req, res) {
     await publishEvent({
       ...metadata, userId: req.user.userId, eventId, visitorId, eventType,
       timestamp: new Date(timestamp).toISOString(),
-    });
+    }, req.id);
+    req.log.debug({ eventId }, 'Event queued');
     return res.status(202).json({ success: true, eventId, message: 'Event accepted and queued.' });
   } catch (error) {
-    console.error('Event publish failed:', error.message);
+    req.log.error({ err: error, eventId }, 'Event publish failed');
     return res.status(503).json({ success: false, eventId, error: 'Event queue unavailable' });
   }
 }

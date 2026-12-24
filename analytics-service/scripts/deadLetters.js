@@ -37,6 +37,7 @@ async function replayMessage(channel, queue, message) {
         persistent: true,
         contentType: message.properties.contentType,
         messageId: message.properties.messageId,
+        correlationId: message.properties.correlationId,
         headers: { 'x-retry-count': 0 },
       }, (error) => error ? reject(error) : resolve());
     });

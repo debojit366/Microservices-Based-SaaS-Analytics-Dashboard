@@ -1,3 +1,4 @@
+import { logger, requestLogger } from './config/logger.js';
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -7,6 +8,7 @@ import { connectRedis } from './config/redis.js';
 import eventRoutes from './routes/eventRoutes.js';
 
 const app = express();
+app.use(requestLogger);
 const PORT = process.env.PORT || 5001;
 
 app.use(express.json());
@@ -16,7 +18,7 @@ app.use('/api/v1/analytics', eventRoutes);
 
 // Send a consistent HTTP error when an exception reaches Express error handling.
 app.use((err, req, res, next) => {
-    console.error('💥 Unhandled Exception:', err.stack);
+    req.log.error({ err }, 'Unhandled ingestion request error');
     res.status(500).json({ error: 'Something broke globally!' });
 });
 
@@ -27,10 +29,10 @@ const startServer = async () => {
         await connectEventPublisher();
         await connectDB();
         app.listen(PORT, () => {
-            console.log(`Live and listening on port ${PORT}`);
+            logger.info({ port: PORT }, 'Ingestion API listening');
         });
     } catch (error) {
-        console.error('❌ Failed to start the server:', error.message);
+        logger.error({ err: error }, 'Ingestion API startup failed');
         process.exit(1);
     }
 };

@@ -1,3 +1,4 @@
+import { logger, requestLogger } from './config/logger.js';
 import express from "express";
 import mongoose from "mongoose";
 import dotenv from "dotenv";
@@ -12,6 +13,7 @@ if (!process.env.JWT_ACCESS_SECRET?.trim()) {
 }
 
 const app = express();
+app.use(requestLogger);
 
 app.use(
   cors({
@@ -29,11 +31,11 @@ const PORT = process.env.PORT || 5004;
 mongoose
   .connect(process.env.MONGO_URI)
   .then(() => {
-    console.log("✅ MongoDB Connected");
+    logger.info('MongoDB connected');
     app.listen(PORT, () => {
-      console.log(`🚀 Server running on port ${PORT}`);
+      logger.info({ port: PORT }, 'Report API listening');
     });
   })
   .catch((err) => {
-    console.error("MongoDB Connection Error:", err);
+    logger.error({ err }, 'MongoDB connection failed');
   });

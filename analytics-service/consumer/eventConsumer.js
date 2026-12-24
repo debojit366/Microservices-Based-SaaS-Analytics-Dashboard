@@ -1,3 +1,4 @@
+import { logger } from '../config/logger.js';
 import { createHash } from 'node:crypto';
 import amqp from 'amqplib';
 import { persistEvent } from '../services/eventPersistenceService.js';
@@ -33,6 +34,7 @@ function forwardMessage(channel, queue, message, headers) {
       persistent: true,
       contentType: message.properties.contentType,
       messageId: message.properties.messageId,
+      correlationId: message.properties.correlationId,
       headers,
     }, (error) => error ? reject(error) : resolve());
   });
@@ -44,13 +46,13 @@ export async function startEventConsumer() {
   const retryQueue = `${queue}.retry`;
   const deadLetterQueue = `${queue}.dead-letter`;
   const connection = await amqp.connect(process.env.RABBITMQ_URL || 'amqp://localhost:5672');
-  connection.on('error', (error) => console.error('RabbitMQ connection:', error.message));
+  connection.on('error', (error) => logger.error({ err: error }, 'RabbitMQ connection failed'));
 
   const closed = new Promise((resolve) => connection.once('close', resolve));
   try {
     const channel = await connection.createConfirmChannel();
     channel.once('close', () => { void connection.close().catch(() => {}); });
-    channel.on('error', (error) => console.error('RabbitMQ consumer:', error.message));
+    channel.on('error', (error) => logger.error({ err: error }, 'RabbitMQ consumer failed'));
     await channel.assertQueue(queue, { durable: true });
     // Failed deliveries wait here for five seconds, then RabbitMQ routes them back to the main queue.
     await channel.assertQueue(retryQueue, {
@@ -67,7 +69,7 @@ export async function startEventConsumer() {
         return;
       }
       void processMessage(message).catch((error) => {
-        console.error('Event delivery interrupted:', error.message);
+        logger.error({ err: error, requestId: message.properties.correlationId }, 'Event delivery interrupted');
         // Unacknowledged deliveries return to the queue after the connection closes.
         void connection.close().catch(() => {});
       });
@@ -76,6 +78,7 @@ export async function startEventConsumer() {
     async function processMessage(message) {
       const headers = message.properties.headers ?? {};
       const retryCount = Number.isInteger(headers['x-retry-count']) ? headers['x-retry-count'] : 0;
+      const requestId = message.properties.correlationId;
       let event;
       try {
         event = parseEvent(message);
@@ -84,27 +87,31 @@ export async function startEventConsumer() {
         await forwardMessage(channel, deadLetterQueue, message, {
           ...headers, 'x-failure-reason': 'invalid-event',
         });
+        logger.warn({ requestId }, 'Invalid event sent to dead-letter queue');
         channel.ack(message);
         return;
       }
 
       try {
         await persistEvent(event);
+        logger.debug({ requestId, eventId: event.eventId }, 'Event processed');
       } catch (error) {
         // Confirm the copy reached the retry or dead-letter queue before acknowledging the original.
         const exhausted = retryCount >= MAX_RETRIES;
-        console.error('Event persistence failed:', error.message);
         await forwardMessage(channel, exhausted ? deadLetterQueue : retryQueue, message, {
           ...headers,
           'x-retry-count': exhausted ? retryCount : retryCount + 1,
           'x-failure-reason': 'persistence-error',
         });
+        const context = { err: error, requestId, eventId: event.eventId, retryCount };
+        if (exhausted) logger.error(context, 'Event sent to dead-letter queue');
+        else logger.warn(context, 'Event scheduled for retry');
       }
       // At this point MongoDB committed, the event was already counted, or RabbitMQ accepted the copy.
       channel.ack(message);
     }
 
-    console.log(`Consuming events from ${queue}`);
+    logger.info({ queue }, 'Consuming events');
     await closed;
   } finally {
     await connection.close().catch(() => {});

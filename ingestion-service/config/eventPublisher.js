@@ -1,3 +1,4 @@
+import { logger } from './logger.js';
 import amqp from 'amqplib';
 
 let publisher;
@@ -13,11 +14,11 @@ export function connectEventPublisher() {
 // Open a confirm channel and declare the durable queue before accepting event publishes.
 async function openPublisher() {
   const connection = await amqp.connect(process.env.RABBITMQ_URL || 'amqp://localhost:5672');
-  connection.on('error', (error) => console.error('RabbitMQ connection:', error.message));
+  connection.on('error', (error) => logger.error({ err: error }, 'RabbitMQ connection failed'));
 
   try {
     const channel = await connection.createConfirmChannel();
-    channel.on('error', (error) => console.error('RabbitMQ publisher:', error.message));
+    channel.on('error', (error) => logger.error({ err: error }, 'RabbitMQ publisher failed'));
     channel.on('close', () => {
       if (publisher === channel) publisher = undefined;
       void connection.close().catch(() => {});
@@ -31,7 +32,7 @@ async function openPublisher() {
   }
 }
 
-export async function publishEvent(event) {
+export async function publishEvent(event, requestId) {
   const channel = await connectEventPublisher();
   const queue = process.env.QUEUE_NAME || 'analytics_events';
   // The confirm callback tells us whether RabbitMQ accepted the publish.
@@ -40,6 +41,7 @@ export async function publishEvent(event) {
       persistent: true,
       contentType: 'application/json',
       messageId: event.eventId,
+      correlationId: requestId,
     }, (error) => error ? reject(error) : resolve());
   });
 }

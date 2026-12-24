@@ -1,3 +1,4 @@
+import { logger, requestLogger } from './config/logger.js';
 import express from 'express';
 import cors from 'cors';
 import 'dotenv/config';
@@ -12,6 +13,7 @@ for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']) {
 }
 
 const app = express();
+app.use(requestLogger);
 if (process.env.AUTH_BEHIND_CADDY === '1') app.set('trust proxy', 'loopback');
 app.use(cookieParser());
 app.use(cors({
@@ -32,10 +34,10 @@ async function startServer() {
         await connectRedis();
 
         app.listen(PORT, () => {
-            console.log(`🔐 [Auth Service] Running on port ${PORT}`);
+            logger.info({ port: PORT }, 'Auth API listening');
         });
     } catch (err) {
-        console.error('⚠️ [System Alert] Auth-service failed to start. Retrying in 5s...', err.message);
+        logger.error({ err }, 'Auth API startup failed, retrying in 5s');
         setTimeout(startServer, 5000);
     }
 }

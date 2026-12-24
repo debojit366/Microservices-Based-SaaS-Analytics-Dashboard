@@ -1,3 +1,4 @@
+import { logger } from './config/logger.js';
 import 'dotenv/config';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connectDB } from './config/db.js';
@@ -16,13 +17,13 @@ async function startWorker() {
     try {
       await startEventConsumer();
     } catch (error) {
-      console.error('Event consumer unavailable:', error.message);
+      logger.error({ err: error }, 'Event consumer unavailable');
     }
     await delay(5_000);
   }
 }
 
 startWorker().catch((error) => {
-  console.error('Analytics worker startup failed:', error.message);
+  logger.fatal({ err: error }, 'Analytics worker startup failed');
   process.exit(1);
 });
