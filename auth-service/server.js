@@ -1,15 +1,18 @@
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
+import 'dotenv/config';
 import authRoutes from './routes/authRoutes.js';
 import { connectDB } from './config/db.js';
 import { connectRedis } from './config/redis.js';
 import cookieParser from 'cookie-parser';
 
 
-dotenv.config();
+for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']) {
+    if (!process.env[name]?.trim()) throw new Error(`Set ${name}`);
+}
 
 const app = express();
+if (process.env.AUTH_BEHIND_CADDY === '1') app.set('trust proxy', 'loopback');
 app.use(cookieParser());
 app.use(cors({
     origin: process.env.FRONTEND_ORIGIN || true,

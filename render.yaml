@@ -20,6 +20,8 @@ services:
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
+      - key: INGESTION_RATE_LIMIT_PER_MINUTE
+        value: "1200"
       - key: FRONTEND_ORIGIN
         value: https://microservices-based-saa-s-analytics.vercel.app
 

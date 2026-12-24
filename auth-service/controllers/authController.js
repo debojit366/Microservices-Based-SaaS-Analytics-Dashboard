@@ -7,7 +7,7 @@ import redisClient from '../config/redis.js';
 
 
 // Sign a short-lived access token for API requests and a longer-lived refresh token for renewing the session.
-const generateTokens = (userId) => {
+const generateTokens = (userId, sessionId) => {
     const accessToken = jwt.sign(
         { userId },                          
         process.env.JWT_ACCESS_SECRET,      
@@ -15,9 +15,9 @@ const generateTokens = (userId) => {
     );
     
     const refreshToken = jwt.sign(
-        { userId },
-        process.env.JWT_REFRESH_SECRET,      
-        { expiresIn: '7d' }                  
+        { userId, sessionId },
+        process.env.JWT_REFRESH_SECRET,
+        { expiresIn: '7d', jwtid: crypto.randomUUID() }
     );
     
     return { accessToken, refreshToken };   
@@ -25,17 +25,29 @@ const generateTokens = (userId) => {
 
 
 
+const refreshCookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+};
+const refreshCookieMaxAge = 7 * 24 * 60 * 60 * 1000;
+
+// Derive the same session ID on refresh and logout for cookies issued before session IDs were added.
+const getSessionId = (claims, token) =>
+    claims.sessionId ?? crypto.createHash('sha256').update(token).digest('hex');
+
+const validCredentials = (email, password) =>
+    typeof email === 'string' && email.length <= 254 && email.trim().length > 0 &&
+    typeof password === 'string' && password.length > 0;
+
+const invalidCredentials = (res) =>
+    res.status(400).json({ success: false, error: 'Email and password must be non-empty strings' });
+
 // Create an account with a hashed password and API key, then issue its first session tokens.
 export const signup = async (req, res) => {
     try {
-        const { email, password } = req.body;
-
-        if (!email || !password) {
-            return res.status(400).json({
-                success: false,
-                error: "Email and password required"
-            });
-        }
+        const { email, password } = req.body ?? {};
+        if (!validCredentials(email, password)) return invalidCredentials(res);
 
         const existingUser = await User.findOne({ email });
 
@@ -55,7 +67,8 @@ export const signup = async (req, res) => {
             apiKey
         });
 
-        const { accessToken, refreshToken } = generateTokens(user._id);
+        user.sessionId = crypto.randomUUID();
+        const { accessToken, refreshToken } = generateTokens(user._id, user.sessionId);
 
         user.refreshToken = refreshToken;
 
@@ -69,12 +82,7 @@ export const signup = async (req, res) => {
             JSON.stringify(cacheData)
         );
 
-        res.cookie("refreshToken", refreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "strict",
-            maxAge: 7 * 24 * 60 * 60 * 1000
-        });
+        res.cookie('refreshToken', refreshToken, { ...refreshCookieOptions, maxAge: refreshCookieMaxAge });
 
         res.status(201).json({
             success: true,
@@ -93,14 +101,17 @@ export const signup = async (req, res) => {
 // Verify the password against its stored hash and issue fresh tokens for the account.
 export const login = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password } = req.body ?? {};
+        if (!validCredentials(email, password)) return invalidCredentials(res);
+
         const user = await User.findOne({ email });
 
         if (!user || !(await bcrypt.compare(password, user.password))) {
             return res.status(401).json({ success: false, error: 'Invalid credentials' });
         }
 
-        const { accessToken, refreshToken } = generateTokens(user._id);
+        user.sessionId = crypto.randomUUID();
+        const { accessToken, refreshToken } = generateTokens(user._id, user.sessionId);
 
         user.refreshToken = refreshToken;
         await user.save();
@@ -117,12 +128,7 @@ export const login = async (req, res) => {
         }
         );
 
-        res.cookie('refreshToken', refreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production', 
-            sameSite: 'strict',
-            maxAge: 7 * 24 * 60 * 60 * 1000 
-        });
+        res.cookie('refreshToken', refreshToken, { ...refreshCookieOptions, maxAge: refreshCookieMaxAge });
 
         res.json({ success: true, accessToken, apiKey: user.apiKey });
     } catch (err) {
@@ -139,24 +145,19 @@ export const refresh = async (req, res) => {
             return res.status(401).json({ success: false, error: 'No refresh token' });
         }
 
-        const decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
-        const user = await User.findById(decoded.userId);
+        const claims = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ['HS256'] });
+        const sessionId = getSessionId(claims, refreshToken);
+        const { accessToken, refreshToken: newRefreshToken } = generateTokens(claims.userId, sessionId);
 
-        if (!user || user.refreshToken !== refreshToken) {
+        const result = await User.updateOne(
+            { _id: claims.userId, refreshToken },
+            { $set: { refreshToken: newRefreshToken, sessionId } },
+        );
+        if (!result.matchedCount) {
             return res.status(403).json({ success: false, error: 'Invalid refresh token' });
         }
 
-        const { accessToken, refreshToken: newRefreshToken } = generateTokens(user._id);
-
-        user.refreshToken = newRefreshToken;
-        await user.save();
-
-        res.cookie('refreshToken', newRefreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'strict',
-            maxAge: 7 * 24 * 60 * 60 * 1000
-        });
+        res.cookie('refreshToken', newRefreshToken, { ...refreshCookieOptions, maxAge: refreshCookieMaxAge });
 
         res.json({ success: true, accessToken });
     } catch (err) {
@@ -170,12 +171,22 @@ export const logout = async (req, res) => {
     try {
         const refreshToken = req.cookies.refreshToken;
         if (refreshToken) {
-            const decoded = jwt.decode(refreshToken);
-            if (decoded?.userId) {
-                await User.findByIdAndUpdate(decoded.userId, { refreshToken: null });
+            let claims;
+            try {
+                claims = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, { algorithms: ['HS256'] });
+            } catch (error) {
+                if (!(error instanceof jwt.JsonWebTokenError)) throw error;
+            }
+
+            if (claims?.userId) {
+                const sessionId = getSessionId(claims, refreshToken);
+                await User.updateOne(
+                    { _id: claims.userId, $or: [{ sessionId }, { refreshToken }] },
+                    { $set: { refreshToken: null, sessionId: null } },
+                );
             }
         }
-        res.clearCookie('refreshToken');
+        res.clearCookie('refreshToken', refreshCookieOptions);
         res.json({ success: true, message: 'Logged out' });
     } catch (err) {
         res.status(500).json({ success: false, error: 'Internal server error' });

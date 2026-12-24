@@ -9,7 +9,20 @@ const API = axios.create({
 });
 
 // Queue management to prevent multiple simultaneous refresh requests
-let isRefreshing = false;
+let refreshRequest;
+let signingOut = false;
+
+export async function endSession() {
+  signingOut = true;
+  try {
+    await refreshRequest?.catch(() => {});
+    await axios.post(`${AUTH_URL}/logout`, {}, { withCredentials: true, timeout: 10_000 });
+    localStorage.removeItem("accessToken");
+    localStorage.removeItem("apiKey");
+  } finally {
+    signingOut = false;
+  }
+}
 let failedQueue = [];
 
 // Release requests waiting on token refresh. They reuse the new token or receive the same failure.
@@ -44,8 +57,8 @@ API.interceptors.response.use(
     const originalRequest = error.config;
 
     // Check if 401 and request was not already retried
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
+    if (error.response?.status === 401 && !originalRequest._retry && !signingOut && !originalRequest.signal?.aborted) {
+      if (refreshRequest) {
         // Queue parallel requests until token is refreshed
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -58,21 +71,16 @@ API.interceptors.response.use(
       }
 
       originalRequest._retry = true;
-      isRefreshing = true;
+      refreshRequest = axios.post(`${AUTH_URL}/refresh`, {}, { withCredentials: true, timeout: 10_000 });
 
       try {
-        const res = await axios.post(
-          `${AUTH_URL}/refresh`,
-          {},
-          { withCredentials: true }
-        );
+        const res = await refreshRequest;
 
         if (res.data?.success || res.data?.accessToken) {
           const newAccessToken = res.data.accessToken;
 
           localStorage.setItem("accessToken", newAccessToken);
 
-          API.defaults.headers.common["Authorization"] = `Bearer ${newAccessToken}`;
           originalRequest.headers["Authorization"] = `Bearer ${newAccessToken}`;
 
           processQueue(null, newAccessToken);
@@ -82,11 +90,13 @@ API.interceptors.response.use(
         processQueue(refreshError, null);
         console.error("Session expired, please login again.", refreshError);
         
-        localStorage.removeItem("accessToken");
-        window.location.href = "/";
+        if (!signingOut) {
+          localStorage.removeItem("accessToken");
+          window.location.href = "/";
+        }
         return Promise.reject(refreshError);
       } finally {
-        isRefreshing = false;
+        refreshRequest = undefined;
       }
     }
 

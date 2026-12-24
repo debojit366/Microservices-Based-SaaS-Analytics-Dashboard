@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Activity, BarChart3, CalendarDays, Clipboard, Eye, EyeOff, KeyRound, LogOut, RefreshCw, UserPlus, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import API from "../api/axios.js";
+import API, { endSession } from "../api/axios.js";
 import AnalyticsChart from "../components/AnalyticsChart";
 import StatCard from "../components/StatCard";
 
@@ -34,6 +34,8 @@ export default function Dashboard() {
   const [activityFilter, setActivityFilter] = useState("");
   const [apiKey] = useState(() => localStorage.getItem("apiKey") || "");
   const navigate = useNavigate();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
 
   const { startDate, endDate } = range;
   const validRange = startDate && endDate && startDate <= endDate && Date.parse(endDate) - Date.parse(startDate) < 366 * DAY_MS;
@@ -76,6 +78,18 @@ export default function Dashboard() {
     };
   }, [startDate, endDate, reportKey, validRange]);
 
+  async function signOut() {
+    setSigningOut(true);
+    setSignOutError(false);
+    try {
+      await endSession();
+      navigate("/", { replace: true });
+    } catch {
+      setSignOutError(true);
+      setSigningOut(false);
+    }
+  }
+
   // Copy the account's ingestion key and report whether the browser allowed clipboard access.
   async function copyKey() {
     try {
@@ -114,11 +128,10 @@ export default function Dashboard() {
                 <span className="text-xs text-slate-500" role="status">{copyMessage}</span>
               </div>
             )}
-            <button type="button" className={buttonStyle} onClick={() => {
-              localStorage.removeItem("accessToken");
-              localStorage.removeItem("apiKey");
-              navigate("/");
-            }}><LogOut size={16} aria-hidden="true" /> Sign out</button>
+            <button type="button" className={buttonStyle} disabled={signingOut} onClick={signOut}>
+              <LogOut size={16} aria-hidden="true" /> {signingOut ? "Signing out…" : "Sign out"}
+            </button>
+            {signOutError && <p role="alert" className="text-sm text-red-700">Could not sign out. Try again.</p>}
           </div>
         </div>
       </header>

@@ -4,7 +4,9 @@ Collect events from a SaaS application, process them in the background, and view
 
 ## Run locally
 
-Use Docker with Docker Compose. From the project root, run this command.
+Use Docker with Docker Compose. Before starting, set `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` in your environment or in a local `.env` file at the project root. Generate a different random value for each secret, for example by running `node -p "require('node:crypto').randomBytes(32).toString('hex')"` twice.
+
+From the project root, run this command.
 
 ```sh
 docker compose up -d --build
@@ -12,7 +14,9 @@ docker compose up -d --build
 
 Open [the dashboard](http://localhost:5173), sign up, and copy your API key from the header. Compose initializes MongoDB as a single-member replica set so the worker can use transactions. The first worker startup also rebuilds historical daily totals if the migration is pending.
 
-Compose includes development signing secrets. To set your own, define `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` in your environment or in a local `.env` file at the project root.
+Ingestion allows 1,200 requests per minute per account in Compose and on Render. Set `INGESTION_RATE_LIMIT_PER_MINUTE` to a positive integer to change the limit. Compose can use IP-based limits by setting `RATE_LIMIT_BY_ACCOUNT=0`.
+
+Over a 15-minute window, signup allows 20 attempts per client IP. Login allows 60 attempts per client IP and 10 attempts per email address. These limits are shared through Redis.
 
 Use `docker compose logs -f ingestion-service analytics-service report-service` to check service startup and processing errors. Use `docker compose down` to stop the stack and keep the database volume.
 

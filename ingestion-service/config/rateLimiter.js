@@ -2,7 +2,12 @@ import rateLimit from 'express-rate-limit';
 import RedisStore from 'rate-limit-redis';
 import redisClient from './redis.js';
 
-// Allow ten requests per minute per client IP by default. Redis shares the counters across ingestion instances.
+const requestsPerMinute = Number(process.env.INGESTION_RATE_LIMIT_PER_MINUTE ?? 1200);
+if (!Number.isSafeInteger(requestsPerMinute) || requestsPerMinute < 1) {
+    throw new Error('INGESTION_RATE_LIMIT_PER_MINUTE must be a positive integer');
+}
+
+// Redis shares the per-minute counters across ingestion instances.
 export const apiRateLimiter = rateLimit({
     ...(process.env.RATE_LIMIT_BY_ACCOUNT === '1' && {
         keyGenerator: (req) => req.user.userId,
@@ -17,7 +22,7 @@ export const apiRateLimiter = rateLimit({
         },
     }),
     windowMs: 1 * 60 * 1000,
-    max: 10,
+    limit: requestsPerMinute,
     message: {
         success: false,
         error: 'Too many requests, Please try again after a minute.'

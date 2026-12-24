@@ -7,6 +7,10 @@ import reportRoutes from "./routes/reportRoutes.js";
 
 dotenv.config();
 
+if (!process.env.JWT_ACCESS_SECRET?.trim()) {
+  throw new Error('Set JWT_ACCESS_SECRET');
+}
+
 const app = express();
 
 app.use(

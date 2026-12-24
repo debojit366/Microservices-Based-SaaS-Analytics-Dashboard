@@ -6,6 +6,7 @@ const UserSchema = new mongoose.Schema({
     password: { type: String, required: true },
     apiKey: { type: String, required: true, unique: true, index: true },
     refreshToken: { type: String, default: null },
+    sessionId: { type: String, default: null },
     createdAt: { type: Date, default: Date.now }
 });
 

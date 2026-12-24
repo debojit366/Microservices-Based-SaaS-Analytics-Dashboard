@@ -7,6 +7,7 @@ set -eu
 : "${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET}"
 : "${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET}"
 export RATE_LIMIT_BY_ACCOUNT=1
+export AUTH_BEHIND_CADDY=1
 
 (cd auth-service && PORT=5003 exec node server.js) &
 auth_pid=$!

@@ -17,7 +17,7 @@ export const authenticateUser = (req, res, next) => {
     const token = authHeader.split(" ")[1];
 
     
-    const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET || "your_secret_key");
+    const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
 
     
     req.user = decoded; 
