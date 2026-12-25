@@ -108,6 +108,54 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
   await checkReports();
 });
 
+test('report streams notify only the account whose event was committed', async (t) => {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+  const url = `${reporting}/api/v1/reports/stream`;
+  const unauthorized = await fetch(url, { signal });
+  assert.equal(unauthorized.status, 401);
+  await unauthorized.body.cancel();
+
+  async function openStream() {
+    const account = await post(`${auth}/api/auth/signup`, {
+      email: `${randomUUID()}@example.test`,
+      password: randomUUID(),
+    });
+    const headers = { Authorization: `Bearer ${account.accessToken}` };
+    const response = await fetch(url, { headers, signal });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+
+    async function* updates() {
+      let buffer = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        const frames = (buffer + chunk).split('\n\n');
+        buffer = frames.pop();
+        for (const frame of frames) {
+          if (frame === 'data: report') yield frame;
+        }
+      }
+    }
+
+    const stream = updates();
+    assert.equal((await stream.next()).done, false, 'initial report signal');
+    return { account, headers, stream };
+  }
+
+  const [alice, bob] = await Promise.all([openStream(), openStream()]);
+  const bobUpdate = bob.stream.next();
+  bobUpdate.catch(() => {}); // Teardown aborts the pending read.
+  const eventId = randomUUID();
+  await post(`${ingestion}/api/v1/analytics/track`, { eventType: 'page_view', eventId }, {
+    'x-api-key': alice.account.apiKey,
+  });
+  assert.equal((await alice.stream.next()).done, false, 'new report signal');
+  const { data } = await request(`${reporting}/api/v1/reports`, { headers: alice.headers });
+  assert.ok(data.recentEvents.some((event) => event.eventId === eventId));
+  assert.equal(await Promise.race([bobUpdate, delay(500, 'no update')]), 'no update');
+});
+
 test('invalid broker deliveries are dead-lettered', { skip: !rabbitmq }, async () => {
   const queue = process.env.TEST_QUEUE_NAME ?? 'analytics_events';
   const token = Buffer.from(process.env.TEST_RABBITMQ_CREDENTIALS ?? 'guest:guest').toString('base64');

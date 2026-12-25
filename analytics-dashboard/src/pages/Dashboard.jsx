@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import API, { endSession } from "../api/axios.js";
+import { watchReports } from "../api/reportStream.js";
 import StatCard from "../components/StatCard";
 import EventTraces from "../components/EventTraces";
 
@@ -53,35 +54,42 @@ export default function Dashboard() {
   useEffect(() => {
     if (!validRange) return;
     const controller = new AbortController();
-    let timer;
+    let loading = false;
+    let pending = false;
 
-    async function load() {
-      try {
-        const { data } = await API.get("/reports", {
-          params: { startDate, endDate },
-          signal: controller.signal,
-          timeout: 10_000,
-        });
-        if (!data?.success) throw new Error("Report unavailable");
-        if (!controller.signal.aborted) {
-          setReport({ key: reportKey, refresh, data: data.data, updatedAt: new Date(), error: false });
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setReport((previous) => previous?.key === reportKey
-            ? { ...previous, refresh, error: true }
-            : { key: reportKey, refresh, error: true });
-        }
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(load, 15_000);
+    function showError() {
+      if (!controller.signal.aborted) {
+        setReport((previous) => previous?.key === reportKey
+          ? { ...previous, refresh, error: true }
+          : { key: reportKey, refresh, error: true });
       }
     }
 
-    load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    async function load() {
+      pending = true;
+      if (loading) return;
+      loading = true;
+      while (pending && !controller.signal.aborted) {
+        pending = false;
+        try {
+          const { data } = await API.get("/reports", {
+            params: { startDate, endDate },
+            signal: controller.signal,
+            timeout: 10_000,
+          });
+          if (!data?.success) throw new Error("Report unavailable");
+          if (!controller.signal.aborted) {
+            setReport({ key: reportKey, refresh, data: data.data, updatedAt: new Date(), error: false });
+          }
+        } catch {
+          showError();
+        }
+      }
+      loading = false;
+    }
+
+    watchReports(controller.signal, load, showError);
+    return () => controller.abort();
   }, [startDate, endDate, reportKey, refresh, validRange]);
 
   async function signOut() {
@@ -165,7 +173,7 @@ export default function Dashboard() {
           </div>
         )}
         {activeReport?.error && <p role="alert" className="notice">{summary
-          ? "Refresh failed. Showing the last successful report."
+          ? "Live updates are temporarily unavailable. Showing the last successful report."
           : "Could not load the report. Use Refresh to retry."}</p>}
 
         {summary && (

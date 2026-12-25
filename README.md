@@ -46,7 +46,7 @@ Invoke-RestMethod -Method Post `
     -Headers $headers -ContentType 'application/json' -Body $event
 ```
 
-The API returns HTTP `202` with the event ID after RabbitMQ confirms the publish. The worker updates MongoDB in the background. Refresh the dashboard or wait for its next poll to see the event in **Recent activity**.
+The API returns HTTP `202` with the event ID after RabbitMQ confirms the publish. The worker updates MongoDB in the background. Once the write commits, the dashboard refreshes **Recent activity** and the report automatically.
 
 | Field | Purpose |
 | --- | --- |
@@ -77,7 +77,7 @@ flowchart LR
 2. [`eventController.js`](ingestion-service/controllers/eventController.js) validates event fields and passes the payload to [`eventPublisher.js`](ingestion-service/config/eventPublisher.js), which waits for RabbitMQ to confirm the publish.
 3. [`eventConsumer.js`](analytics-service/consumer/eventConsumer.js) reads from `analytics_events` and calls [`eventPersistenceService.js`](analytics-service/services/eventPersistenceService.js). Both MongoDB writes share one transaction. The unique `(userId, eventId)` index keeps duplicate deliveries from incrementing the rollup again.
 4. After the transaction commits, the worker acknowledges the delivery. A failed write gets up to three delayed retries through `analytics_events.retry`. An invalid message or a failure after the last retry goes to `analytics_events.dead-letter`.
-5. [`reportService.js`](report-service/services/reportService.js) uses the account ID from the verified access token to query MongoDB. [`Dashboard.jsx`](analytics-dashboard/src/pages/Dashboard.jsx) polls that report and renders it using React and Recharts.
+5. [`reportService.js`](report-service/services/reportService.js) uses the account ID from the verified access token to query MongoDB. [`Dashboard.jsx`](analytics-dashboard/src/pages/Dashboard.jsx) opens an authenticated server-sent events stream. A MongoDB change stream signals the report API after an event commits, and the API notifies connected dashboards for that account. The dashboard fetches a fresh report on connect, reconnect, or notification and renders it using React and Recharts.
 
 ## Inspect event traces
 
@@ -132,6 +132,7 @@ A visitor who sends three events with the same visitor ID counts as **one unique
 | POST | `/api/auth/signup`, `/api/auth/login` | Email and password |
 | POST | `/api/auth/refresh`, `/api/auth/logout` | Refresh cookie |
 | POST | `/api/v1/analytics/track` | `x-api-key` header |
+| GET | `/api/v1/reports/stream` | `Authorization: Bearer <access-token>` |
 | GET | `/api/v1/reports?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` | `Authorization: Bearer <access-token>` |
 
 ## Run checks
