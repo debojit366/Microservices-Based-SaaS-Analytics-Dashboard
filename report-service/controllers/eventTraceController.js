@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-const statuses = ['accepted', 'queued', 'processing', 'stored', 'retrying', 'dead_lettered', 'publish_failed'];
+const statuses = ['accepted', 'queued', 'processing', 'stored', 'duplicate', 'retrying', 'dead_lettered', 'publish_failed'];
 
 export async function getEventTraces(req, res) {
     const { status, eventId } = req.query;

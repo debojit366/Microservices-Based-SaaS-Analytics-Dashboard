@@ -9,3 +9,10 @@ export async function writeTrace(requestId, update, options) {
         logger.warn({ err: error, requestId }, 'Event trace update failed');
     }
 }
+
+export function recordPersistenceOutcome(requestId, attempt) {
+    return writeTrace(requestId, {
+        $set: { workerStatus: attempt.status },
+        $push: { attempts: { $each: [attempt], $slice: -20 } },
+    });
+}

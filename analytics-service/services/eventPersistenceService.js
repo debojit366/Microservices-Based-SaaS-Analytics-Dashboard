@@ -12,10 +12,11 @@ export async function persistEvent(event) {
         event.eventType, event.userId, event.createdAt, session,
       );
     });
+    return 'stored';
   } catch (error) {
     // Only the account/event ID index identifies a delivery we already committed.
     if (error.code === 11000 && error.keyPattern?.userId === 1 && error.keyPattern?.eventId === 1) {
-      return;
+      return 'duplicate';
     }
     throw error;
   }

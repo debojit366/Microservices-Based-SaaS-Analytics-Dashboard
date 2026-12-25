@@ -3,7 +3,7 @@ import { ChevronDown, RefreshCw, Route } from "lucide-react";
 import API from "../api/axios.js";
 
 const labels = {
-  accepted: "Accepted", queued: "Queued", processing: "Processing", stored: "Stored",
+  accepted: "Accepted", queued: "Queued", processing: "Processing", stored: "Stored", duplicate: "Duplicate",
   retrying: "Retry scheduled", dead_lettered: "Dead-lettered", publish_failed: "Publish failed",
 };
 const reasons = { "invalid-event": "Invalid event payload", "persistence-error": "Could not store the event" };

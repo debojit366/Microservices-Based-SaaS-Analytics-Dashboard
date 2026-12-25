@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import amqp from 'amqplib';
 import { persistEvent } from '../services/eventPersistenceService.js';
 
-import { writeTrace } from '../config/eventTrace.js';
+import { recordPersistenceOutcome, writeTrace } from '../config/eventTrace.js';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 5_000;
@@ -102,11 +102,15 @@ export async function startEventConsumer() {
       await writeTrace(requestId, { $set: { workerStatus: 'processing', processingStartedAt: startedAt } });
       const persistenceStarted = performance.now();
       try {
-        await persistEvent(event);
-        await writeTrace(requestId, { $set: { workerStatus: 'stored' }, $push: {
-          attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), processingMs: Math.round(performance.now() - persistenceStarted), status: 'stored' }], $slice: -20 },
-        } });
-        logger.debug({ requestId, eventId: event.eventId }, 'Event processed');
+        const status = await persistEvent(event);
+        await recordPersistenceOutcome(requestId, {
+          attempt, startedAt, finishedAt: new Date(),
+          processingMs: Math.round(performance.now() - persistenceStarted), status,
+        });
+        logger.debug(
+          { requestId, userId: event.userId, eventId: event.eventId, status },
+          status === 'duplicate' ? 'Duplicate event skipped' : 'Event processed',
+        );
       } catch (error) {
         // Confirm the copy reached the retry or dead-letter queue before acknowledging the original.
         const processingMs = Math.round(performance.now() - persistenceStarted);
@@ -120,7 +124,7 @@ export async function startEventConsumer() {
         await writeTrace(requestId, { $set: { workerStatus: status }, $push: {
           attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), processingMs, status, reason: 'persistence-error' }], $slice: -20 },
         } });
-        const context = { err: error, requestId, eventId: event.eventId, retryCount };
+        const context = { err: error, requestId, userId: event.userId, eventId: event.eventId, retryCount };
         if (exhausted) logger.error(context, 'Event sent to dead-letter queue');
         else logger.warn(context, 'Event scheduled for retry');
       }

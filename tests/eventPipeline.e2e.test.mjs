@@ -55,8 +55,8 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
     { headers: { Authorization: `Bearer ${account.accessToken}` } },
   )).data;
 
-  const traces = async (account) => (await request(
-    `${reporting}/api/v1/event-traces?status=stored&eventId=${eventId}`,
+  const traces = async (account, status) => (await request(
+    `${reporting}/api/v1/event-traces?${new URLSearchParams({ eventId, ...(status && { status }) })}`,
     { headers: { Authorization: `Bearer ${account.accessToken}` } },
   )).data;
 
@@ -94,17 +94,26 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
     assert.equal(aliceTraces.length, 2);
     assert.equal(bobTraces.length, 1);
     assert.equal(bobTraces[0].eventType, 'user_signup');
+    assert.equal(bobTraces[0].status, 'stored');
+    assert.equal(bobTraces[0].attempts[0].status, 'stored');
+    assert.deepEqual(aliceTraces.map((trace) => trace.status).sort(), ['duplicate', 'stored']);
     assert.notEqual(aliceTraces[0]._id, aliceTraces[1]._id);
     for (const trace of aliceTraces) {
       assert.equal(trace.eventType, 'page_view');
-      assert.equal(trace.status, 'stored');
+      assert.equal(trace.attempts[0].status, trace.status);
       assert.equal(trace.attempts[0].attempt, 1);
       assert.ok(trace.attempts[0].processingMs >= 0);
       assert.ok(Date.parse(trace.attempts[0].finishedAt) >= Date.parse(trace.acceptedAt));
     }
   });
   await send(alice, aliceEvent);
-  await delay(1_000);
+  await eventually(async () => {
+    const duplicates = await traces(alice, 'duplicate');
+    assert.equal(duplicates.length, 2);
+    assert.ok(duplicates.every((trace) =>
+      trace.status === 'duplicate' && trace.attempts.at(-1)?.status === 'duplicate',
+    ));
+  });
   await checkReports();
 });
 
