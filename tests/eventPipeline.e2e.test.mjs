@@ -232,3 +232,54 @@ test('failed writes count only confirmed retries until the delivery is dead-lett
     stored: before.stored, duplicate: before.duplicate, retry: before.retry + 3,
   });
 });
+
+test('ingestion exposes tracking request duration by HTTP status', async () => {
+  const metric = 'ingestion_track_request_duration_seconds';
+  const route = '/api/v1/analytics/track';
+  const scrape = async () => {
+    const response = await fetch(`${ingestion}/metrics`, { signal: AbortSignal.timeout(6_000) });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^text\/plain; version=0\.0\.4/);
+    const body = await response.text();
+    assert.ok(body.includes(`# TYPE ${metric} histogram\n`));
+    return new Map(body.trim().split('\n').filter((line) => line.startsWith(metric)).map((line) => {
+      const [series, value] = line.split(' ');
+      return [series, Number(value)];
+    }));
+  };
+  const account = await post(`${auth}/api/auth/signup`, {
+    email: `${randomUUID()}@example.test`, password: randomUUID(),
+  });
+  const before = await scrape();
+
+  async function send(path, method, status, body, apiKey) {
+    const response = await fetch(`${ingestion}${path}`, {
+      method, body, signal: AbortSignal.timeout(6_000),
+      headers: { 'Content-Type': 'application/json', ...(apiKey && { 'X-API-Key': apiKey }) },
+    });
+    assert.equal(response.status, status);
+    assert.ok(response.headers.get('x-request-id'));
+    await response.text();
+  }
+
+  await send(route, 'POST', 202, '{"eventType":"page_view"}', account.apiKey);
+  await send(route, 'POST', 400, '{}', account.apiKey);
+  await send(`${route}/?source=test`, 'POST', 401, '{}');
+  await send(route, 'POST', 500, '{invalid');
+  await send(route, 'GET', 404);
+  await send(`${route}-other`, 'POST', 404, '{}');
+
+  const after = await scrape();
+  const countSeries = (status) => `${metric}_count{method="POST",route="${route}",status="${status}"}`;
+  const expected = new Map([...before].filter(([series]) => series.startsWith(`${metric}_count`)));
+  for (const status of [202, 400, 401, 500]) {
+    const series = countSeries(status);
+    const count = (before.get(series) ?? 0) + 1;
+    expected.set(series, count);
+    const labels = `method="POST",route="${route}",status="${status}"`;
+    assert.equal(after.get(`${metric}_bucket{${labels},le="+Inf"}`), count);
+    const sumSeries = `${metric}_sum{${labels}}`;
+    assert.ok(after.get(sumSeries) > (before.get(sumSeries) ?? 0));
+  }
+  assert.deepEqual(new Map([...after].filter(([series]) => series.startsWith(`${metric}_count`))), expected);
+});

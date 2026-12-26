@@ -20,6 +20,35 @@ Over a 15-minute window, signup allows 20 attempts per client IP. Login allows 6
 
 The APIs and worker write JSON logs to stdout. Follow them with `docker compose logs -f auth-service ingestion-service analytics-service report-service`. Set `LOG_LEVEL=debug` in Compose or Render to include successful event processing. Match the `X-Request-Id` response header to the API log and the `requestId` field in the worker log to trace an event. HTTP logs omit headers, query strings, and bodies. Use `docker compose down` to stop the stack and keep the database volume.
 
+### Ingestion request duration
+
+Scrape `/metrics` on each ingestion instance. Compose exposes it at `http://localhost:5001/metrics`. The histogram records server-side seconds for completed `POST /api/v1/analytics/track` responses, grouped by HTTP status. To get P95 in seconds by status across instances, use PromQL.
+
+```promql
+histogram_quantile(0.95,
+  sum by (le, status) (rate(ingestion_track_request_duration_seconds_bucket[5m]))
+)
+```
+
+For centralized Pino logs, calculate P95 of `responseTime` in milliseconds by `res.statusCode`. For example, in PostgreSQL with `pino_logs(logged_at, entry)` and a JSON entry column, select completion logs for `POST /track` as follows.
+
+```sql
+SELECT (entry->'res'->>'statusCode')::int AS status,
+       percentile_cont(0.95) WITHIN GROUP (
+         ORDER BY (entry->>'responseTime')::double precision
+       ) AS p95_ms
+FROM pino_logs
+WHERE logged_at >= now() - interval '5 minutes'
+  AND entry->>'name' = 'ingestion-service'
+  AND entry->>'method' = 'POST'
+  AND entry->>'route' = '/track'
+  AND entry->>'responseTime' IS NOT NULL
+GROUP BY 1
+ORDER BY 1;
+```
+
+The log query covers requests that reached Express routing. For public-facing latency, collect total request duration at the edge proxy or measure request start through response receipt in the calling client.
+
 ### Worker throughput
 
 Scrape `/metrics` on each analytics worker. Compose exposes it at `http://localhost:5002/metrics`. The `analytics_processing_events_total` counter has one series per outcome. `stored` increments after a new MongoDB transaction commits, `duplicate` increments when the worker skips an already committed event, and `retry` increments when RabbitMQ confirms a copy on the retry queue. The worker logs `status` and the matching cumulative `outcomeCount` at debug level for `stored` and `duplicate` and at warn level for `retry`.

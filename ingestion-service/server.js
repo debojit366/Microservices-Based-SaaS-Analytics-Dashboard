@@ -5,16 +5,21 @@ import cors from 'cors';
 import { connectEventPublisher } from './config/eventPublisher.js';
 import { connectDB } from './config/db.js';
 import { connectRedis } from './config/redis.js';
-import eventRoutes from './routes/eventRoutes.js';
+import { createTrackDurationMetrics } from './config/requestMetrics.js';
+import eventRoutes, { analyticsPath, trackPath } from './routes/eventRoutes.js';
 
 const app = express();
 app.use(requestLogger);
 const PORT = process.env.PORT || 5001;
 
+const trackDuration = createTrackDurationMetrics(`${analyticsPath}${trackPath}`);
+// Start before body parsing so parser failures are measured along with route responses.
+app.use(trackDuration.measure);
+app.get('/metrics', trackDuration.scrape);
 app.use(express.json());
 app.use(cors());
 
-app.use('/api/v1/analytics', eventRoutes);
+app.use(analyticsPath, eventRoutes);
 
 // Send a consistent HTTP error when an exception reaches Express error handling.
 app.use((err, req, res, next) => {
