@@ -27,10 +27,14 @@ const post = (url, body, headers) => request(url, {
   body: JSON.stringify(body),
 });
 
-async function processingCounts() {
+async function workerMetrics() {
   const response = await fetch(metricsUrl, { signal: AbortSignal.timeout(6_000) });
   assert.equal(response.status, 200);
-  const body = await response.text();
+  return response.text();
+}
+
+async function processingCounts() {
+  const body = await workerMetrics();
   const samples = [...body.matchAll(/^analytics_processing_events_total\{outcome="(\w+)"\} (\d+)$/gm)];
   return Object.fromEntries(samples.map(([, outcome, count]) => [outcome, Number(count)]));
 }
@@ -40,9 +44,9 @@ function rabbitPost(path, body) {
   return post(`${rabbitmq}/api/${path}`, body, { Authorization: `Basic ${token}` });
 }
 
-async function publishToWorker(messageId, payload) {
+async function publishToWorker(messageId, payload, properties) {
   const result = await rabbitPost('exchanges/%2F/amq.default/publish', {
-    properties: { message_id: messageId },
+    properties: { message_id: messageId, ...properties },
     routing_key: queue,
     payload,
     payload_encoding: 'string',
@@ -231,6 +235,74 @@ test('failed writes count only confirmed retries until the delivery is dead-lett
   assert.deepEqual(await processingCounts(), {
     stored: before.stored, duplicate: before.duplicate, retry: before.retry + 3,
   });
+});
+
+test('request-to-commit latency uses server timestamps and survives duplicate replays', async () => {
+  const account = await post(`${auth}/api/auth/signup`, {
+    email: `${randomUUID()}@example.test`, password: randomUUID(),
+  });
+  const eventId = randomUUID();
+  const timestamp = '2000-01-01T00:00:00.000Z';
+  const event = { eventId, eventType: 'page_view', timestamp, serverReceivedAt: timestamp };
+  const send = () => post(`${ingestion}/api/v1/analytics/track`, event, {
+    'x-api-key': account.apiKey, 'x-server-received-at': timestamp,
+  });
+  const traces = async () => (await request(`${reporting}/api/v1/event-traces?eventId=${eventId}`, {
+    headers: { Authorization: `Bearer ${account.accessToken}` },
+  })).data;
+
+  async function latencySamples() {
+    const metric = 'analytics_event_processing_latency_seconds';
+    const body = await workerMetrics();
+    assert.ok(body.includes(`# TYPE ${metric} histogram\n`));
+    const sample = (suffix) => {
+      const prefix = `${metric}${suffix} `;
+      const line = body.split('\n').find((item) => item.startsWith(prefix));
+      assert.ok(line, `Missing sample ${prefix}`);
+      return Number(line.slice(prefix.length));
+    };
+    const count = sample('_count');
+    assert.equal(sample('_bucket{le="+Inf"}'), count);
+    return { count, sum: sample('_sum') };
+  }
+
+  const before = await latencySamples();
+  await send();
+  const original = await eventually(async () => {
+    const [trace] = await traces();
+    assert.equal(trace?.status, 'stored');
+    const validationTime = Date.parse(trace.acceptedAt) - Date.parse(trace.serverReceivedAt);
+    assert.ok(validationTime >= 0 && validationTime < 6_000);
+    assert.ok(Date.parse(trace.firstCommittedAt) >= Date.parse(trace.serverReceivedAt));
+    assert.equal(trace.firstCommittedAt, trace.attempts[0].finishedAt);
+    return trace;
+  });
+  const afterCommit = await latencySamples();
+  const elapsed = (Date.parse(original.firstCommittedAt) - Date.parse(original.serverReceivedAt)) / 1000;
+  assert.equal(afterCommit.count, before.count + 1);
+  assert.ok(Math.abs(afterCommit.sum - before.sum - elapsed) < 1e-9);
+
+  await send();
+  await eventually(async () => {
+    const duplicate = (await traces()).find((trace) => trace.status === 'duplicate');
+    assert.ok(duplicate?.serverReceivedAt);
+    assert.equal(duplicate.firstCommittedAt, undefined);
+  });
+
+  if (rabbitmq) {
+    const { userId } = JSON.parse(Buffer.from(account.accessToken.split('.')[1], 'base64url'));
+    await publishToWorker(eventId, JSON.stringify({ ...event, userId }), {
+      correlation_id: original._id, headers: { 'x-server-received-at': original.serverReceivedAt },
+    });
+    await eventually(async () => {
+      const replayed = (await traces()).find((trace) => trace._id === original._id);
+      assert.equal(replayed?.attempts.at(-1)?.status, 'duplicate');
+      assert.equal(replayed.status, 'stored');
+      assert.equal(replayed.firstCommittedAt, original.firstCommittedAt);
+      assert.equal(replayed.serverReceivedAt, original.serverReceivedAt);
+    });
+  }
+  assert.deepEqual(await latencySamples(), afterCommit);
 });
 
 test('ingestion exposes tracking request duration by HTTP status', async () => {

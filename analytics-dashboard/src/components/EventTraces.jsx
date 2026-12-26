@@ -26,25 +26,29 @@ function TraceRow({ trace }) {
   const queueWait = attempts[0]?.attempt === 1 || (!attempts.length && trace.status === "processing")
     ? elapsed(trace.publishStartedAt, attempts[0]?.startedAt ?? trace.processingStartedAt)
     : null;
-  const endToEnd = trace.status === "stored" ? elapsed(trace.acceptedAt, latest?.finishedAt) : null;
+  const endToEnd = elapsed(trace.serverReceivedAt, trace.firstCommittedAt);
+  const latestWasDuplicate = latest?.status === "duplicate";
+  const receivedAt = trace.serverReceivedAt ?? trace.acceptedAt;
+  const summaryTiming = endToEnd != null ? "to commit" : latestWasDuplicate ? "duplicate check" : "processing";
   const failed = ["dead_lettered", "publish_failed"].includes(trace.status);
   return (
     <details className="trace-row">
       <summary>
         <span className="trace-name"><strong>{trace.eventType}</strong><code>{trace.eventId}</code></span>
         <span className={`trace-status ${failed ? "trace-failed" : trace.status === "retrying" ? "trace-retrying" : ""}`}>{labels[trace.status]}</span>
-        <span className="trace-duration">{duration(endToEnd ?? latest?.processingMs)} <small>{endToEnd != null ? "total" : latest?.processingMs != null ? "processing" : ""}</small></span>
+        <span className="trace-duration">{duration(endToEnd ?? latest?.processingMs)} <small>{(endToEnd != null || latest?.processingMs != null) && summaryTiming}</small></span>
         <ChevronDown size={15} className="trace-chevron" aria-hidden="true" />
       </summary>
       <div className="trace-detail">
         <dl>
           <div><dt>Initial queue wait</dt><dd>{duration(queueWait)}</dd></div>
-          <div><dt>Latest processing time</dt><dd>{duration(latest?.processingMs)}</dd></div>
-          <div><dt>Accepted to stored</dt><dd>{duration(endToEnd)}</dd></div>
+          <div><dt>{latestWasDuplicate ? "Duplicate check time" : "Latest processing time"}</dt><dd>{duration(latest?.processingMs)}</dd></div>
+          <div><dt>Request to first commit</dt><dd>{duration(endToEnd)}</dd></div>
+          {trace.firstCommittedAt && <div><dt>First commit confirmed</dt><dd><time>{clock.format(new Date(trace.firstCommittedAt))} UTC</time></dd></div>}
           <div><dt>Request ID</dt><dd><code>{trace._id}</code></dd></div>
         </dl>
         <ol>
-          <li>Accepted <time>{clock.format(new Date(trace.acceptedAt))} UTC</time></li>
+          <li>{trace.serverReceivedAt ? "Request received" : "Accepted"} <time>{clock.format(new Date(receivedAt))} UTC</time></li>
           {trace.queuedAt && <li>Broker confirmed <time>{clock.format(new Date(trace.queuedAt))} UTC</time></li>}
           {trace.publishFailedAt && <li>Queue publish failed <time>{clock.format(new Date(trace.publishFailedAt))} UTC</time></li>}
           {attempts.map((item, index) => (

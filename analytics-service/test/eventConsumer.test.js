@@ -45,7 +45,7 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
     assert.equal(await ack, message);
   }
 
-  async function checkMetrics(expected) {
+  async function checkMetrics(expected, latencyCount = 0) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/metrics`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type'), /^text\/plain; version=0\.0\.4/);
@@ -53,6 +53,7 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
     assert.match(metrics, /^# TYPE analytics_processing_events_total counter$/m);
     const samples = [...metrics.matchAll(/^analytics_processing_events_total\{outcome="(\w+)"\} (\d+)$/gm)];
     assert.deepEqual(Object.fromEntries(samples.map(([, key, value]) => [key, Number(value)])), expected);
+    assert.match(metrics, new RegExp(`^analytics_event_processing_latency_seconds_count ${latencyCount}$`, 'm'));
   }
 
   function checkLog(log, status, outcomeCount) {
@@ -65,15 +66,17 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
   await checkMetrics({ stored: 0, duplicate: 0, retry: 0 });
 
   Event.db.transaction.mock.mockImplementationOnce(async () => { throw transientError; });
-  await processDelivery();
+  const serverReceivedAt = new Date(Date.now() - 1000).toISOString();
+  await processDelivery({ 'x-server-received-at': serverReceivedAt });
   const [retryQueue, , { headers: retryHeaders }] = channel.sendToQueue.mock.calls[0].arguments;
   assert.match(retryQueue, /\.retry$/);
   assert.equal(retryHeaders['x-retry-count'], 1);
+  assert.equal(retryHeaders['x-server-received-at'], serverReceivedAt);
   await checkMetrics({ stored: 0, duplicate: 0, retry: 1 });
   checkLog(warn, 'retry', 1);
 
   await processDelivery(retryHeaders);
-  await checkMetrics({ stored: 1, duplicate: 0, retry: 1 });
+  await checkMetrics({ stored: 1, duplicate: 0, retry: 1 }, 1);
   checkLog(debug, 'stored', 1);
 
   const duplicateError = Object.assign(new Error('Duplicate key'), {
@@ -81,13 +84,13 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
   });
   Event.db.transaction.mock.mockImplementationOnce(async () => { throw duplicateError; });
   await processDelivery(retryHeaders);
-  await checkMetrics({ stored: 1, duplicate: 1, retry: 1 });
+  await checkMetrics({ stored: 1, duplicate: 1, retry: 1 }, 1);
   checkLog(debug, 'duplicate', 1);
 
   Event.db.transaction.mock.mockImplementationOnce(async () => { throw transientError; });
   await processDelivery({ 'x-retry-count': 3 });
   await processDelivery({}, '{invalid-json');
-  await checkMetrics({ stored: 1, duplicate: 1, retry: 1 });
+  await checkMetrics({ stored: 1, duplicate: 1, retry: 1 }, 1);
 
   Event.db.transaction.mock.mockImplementationOnce(async () => { throw transientError; });
   channel.sendToQueue.mock.mockImplementationOnce((_queue, _content, _properties, confirm) => {
@@ -96,5 +99,5 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
   deliver({ content: Buffer.from(JSON.stringify(retryMessage)), properties: {} });
   await consumer;
   assert.equal(error.mock.calls.at(-1).arguments[1], 'Event delivery interrupted');
-  await checkMetrics({ stored: 1, duplicate: 1, retry: 1 });
+  await checkMetrics({ stored: 1, duplicate: 1, retry: 1 }, 1);
 });

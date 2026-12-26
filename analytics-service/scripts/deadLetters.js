@@ -28,6 +28,7 @@ async function replayMessage(channel, queue, message) {
   // This channel has one publish in flight. An unroutable mandatory message is
   // returned before the publish confirm, so check both before removing the original.
   let returned = false;
+  const serverReceivedAt = message.properties.headers?.['x-server-received-at'];
   const markReturned = () => { returned = true; };
   channel.once('return', markReturned);
   try {
@@ -38,7 +39,10 @@ async function replayMessage(channel, queue, message) {
         contentType: message.properties.contentType,
         messageId: message.properties.messageId,
         correlationId: message.properties.correlationId,
-        headers: { 'x-retry-count': 0 },
+        headers: {
+          'x-retry-count': 0,
+          ...(serverReceivedAt && { 'x-server-received-at': serverReceivedAt }),
+        },
       }, (error) => error ? reject(error) : resolve());
     });
     if (returned) throw new Error(`RabbitMQ could not route the replay to ${queue}`);

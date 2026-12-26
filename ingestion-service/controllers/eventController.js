@@ -30,9 +30,10 @@ export async function trackEvent(req, res) {
     return res.status(400).json({ success: false, error: 'Invalid timestamp' });
   }
 
+  const serverReceivedAt = res.locals.serverReceivedAt;
   const acceptedAt = new Date();
   await writeTrace(req.id, { $setOnInsert: {
-    userId: String(req.user.userId), eventId, eventType, acceptedAt,
+    userId: String(req.user.userId), eventId, eventType, serverReceivedAt, acceptedAt,
     publishStatus: 'accepted', expiresAt: new Date(acceptedAt.getTime() + 7 * 86_400_000),
   } }, { upsert: true });
   const publishStartedAt = new Date();
@@ -42,7 +43,7 @@ export async function trackEvent(req, res) {
     await publishEvent({
       ...metadata, userId: req.user.userId, eventId, visitorId, eventType,
       timestamp: new Date(timestamp).toISOString(),
-    }, req.id);
+    }, req.id, serverReceivedAt);
     await writeTrace(req.id, { $set: { publishStatus: 'queued', publishStartedAt, queuedAt: new Date() } });
     req.log.debug({ eventId }, 'Event queued');
     return res.status(202).json({ success: true, eventId, message: 'Event accepted and queued.' });

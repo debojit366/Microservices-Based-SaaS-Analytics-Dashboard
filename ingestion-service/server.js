@@ -9,6 +9,10 @@ import { createTrackDurationMetrics } from './config/requestMetrics.js';
 import eventRoutes, { analyticsPath, trackPath } from './routes/eventRoutes.js';
 
 const app = express();
+app.use((_req, res, next) => {
+    res.locals.serverReceivedAt = new Date();
+    next();
+});
 app.use(requestLogger);
 const PORT = process.env.PORT || 5001;
 

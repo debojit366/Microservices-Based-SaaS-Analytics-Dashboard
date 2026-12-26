@@ -32,7 +32,7 @@ async function openPublisher() {
   }
 }
 
-export async function publishEvent(event, requestId) {
+export async function publishEvent(event, requestId, serverReceivedAt) {
   const channel = await connectEventPublisher();
   const queue = process.env.QUEUE_NAME || 'analytics_events';
   // The confirm callback tells us whether RabbitMQ accepted the publish.
@@ -42,6 +42,7 @@ export async function publishEvent(event, requestId) {
       contentType: 'application/json',
       messageId: event.eventId,
       correlationId: requestId,
+      headers: { 'x-server-received-at': serverReceivedAt.toISOString() },
     }, (error) => error ? reject(error) : resolve());
   });
 }

@@ -120,7 +120,9 @@ flowchart LR
 
 ## Inspect event traces
 
-Open **Event traces** in the dashboard to see the latest 50 matching tracking requests from the past seven days. Expand a row for the request ID, initial queue wait (publish start to worker receipt), latest persistence time, accepted-to-stored latency, and retry or failure details. Filter by status to find queue publish failures and dead-lettered events.
+Open **Event traces** in the dashboard to see the latest 50 matching tracking requests from the past seven days. Expand a row for the request ID, initial queue wait (publish start to worker receipt), latest processing time, request-to-first-commit latency, and retry or failure details. Duplicate attempts show their check time separately. Filter by status to find queue publish failures and dead-lettered events.
+
+The worker's `/metrics` endpoint exposes `analytics_event_processing_latency_seconds`, a histogram from ingestion request receipt to the worker's first MongoDB commit confirmation. The same two server timestamps drive the dashboard. Keep ingestion and worker clocks synchronized with NTP. Requests without a server receipt timestamp and durations that are negative due to clock skew have no latency sample.
 
 Tracing starts with new, validated tracking requests. Filter by event ID to see multiple client requests for the same event and compare their request traces. Rows are account-scoped and expire after seven days.
 

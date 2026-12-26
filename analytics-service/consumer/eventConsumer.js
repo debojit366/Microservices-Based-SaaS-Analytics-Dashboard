@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import amqp from 'amqplib';
 import { persistEvent } from '../services/eventPersistenceService.js';
 
-import { recordPersistenceOutcome, writeTrace } from '../config/eventTrace.js';
-import { countProcessingOutcome } from '../config/processingMetrics.js';
+import { recordProcessingAttempt, recordProcessingStarted } from '../config/eventTrace.js';
+import { countProcessingOutcome, observeCommitLatency } from '../config/processingMetrics.js';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 5_000;
@@ -92,15 +92,15 @@ export async function startEventConsumer() {
         await forwardMessage(channel, deadLetterQueue, message, {
           ...headers, 'x-failure-reason': 'invalid-event',
         });
-        await writeTrace(requestId, { $set: { workerStatus: 'dead_lettered' }, $push: {
-          attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), status: 'dead_lettered', reason: 'invalid-event' }], $slice: -20 },
-        } });
+        await recordProcessingAttempt(requestId, {
+          attempt, startedAt, finishedAt: new Date(), status: 'dead_lettered', reason: 'invalid-event',
+        });
         logger.warn({ requestId }, 'Invalid event sent to dead-letter queue');
         channel.ack(message);
         return;
       }
 
-      await writeTrace(requestId, { $set: { workerStatus: 'processing', processingStartedAt: startedAt } });
+      await recordProcessingStarted(requestId, startedAt);
       const persistenceStarted = performance.now();
       let outcome;
       try {
@@ -116,9 +116,9 @@ export async function startEventConsumer() {
         });
         const outcomeCount = exhausted ? undefined : countProcessingOutcome('retry');
         const status = exhausted ? 'dead_lettered' : 'retrying';
-        await writeTrace(requestId, { $set: { workerStatus: status }, $push: {
-          attempts: { $each: [{ attempt, startedAt, finishedAt: new Date(), processingMs, status, reason: 'persistence-error' }], $slice: -20 },
-        } });
+        await recordProcessingAttempt(requestId, {
+          attempt, startedAt, finishedAt: new Date(), processingMs, status, reason: 'persistence-error',
+        });
         const context = { err: error, requestId, userId: event.userId, eventId: event.eventId, retryCount };
         if (exhausted) logger.error(context, 'Event sent to dead-letter queue');
         else logger.warn({ ...context, status: 'retry', outcomeCount }, 'Event scheduled for retry');
@@ -126,9 +126,11 @@ export async function startEventConsumer() {
         return;
       }
 
+      const finishedAt = new Date();
       const outcomeCount = countProcessingOutcome(outcome);
-      await recordPersistenceOutcome(requestId, {
-        attempt, startedAt, finishedAt: new Date(),
+      if (outcome === 'stored') observeCommitLatency(headers['x-server-received-at'], finishedAt);
+      await recordProcessingAttempt(requestId, {
+        attempt, startedAt, finishedAt,
         processingMs: Math.round(performance.now() - persistenceStarted), status: outcome,
       });
       logger.debug(
