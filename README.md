@@ -20,6 +20,16 @@ Over a 15-minute window, signup allows 20 attempts per client IP. Login allows 6
 
 The APIs and worker write JSON logs to stdout. Follow them with `docker compose logs -f auth-service ingestion-service analytics-service report-service`. Set `LOG_LEVEL=debug` in Compose or Render to include successful event processing. Match the `X-Request-Id` response header to the API log and the `requestId` field in the worker log to trace an event. HTTP logs omit headers, query strings, and bodies. Use `docker compose down` to stop the stack and keep the database volume.
 
+### Worker throughput
+
+Scrape `/metrics` on each analytics worker. Compose exposes it at `http://localhost:5002/metrics`. The `analytics_processing_events_total` counter has one series per outcome. `stored` increments after a new MongoDB transaction commits, `duplicate` increments when the worker skips an already committed event, and `retry` increments when RabbitMQ confirms a copy on the retry queue. The worker logs `status` and the matching cumulative `outcomeCount` at debug level for `stored` and `duplicate` and at warn level for `retry`.
+
+Calculate committed events per second across workers with PromQL.
+
+```promql
+sum(rate(analytics_processing_events_total{outcome="stored"}[5m]))
+```
+
 ## Deploy the backend
 
 Use the [Render Blueprint](render.yaml) to deploy one free web service for the APIs and worker and a free internal Key Value instance for the API-key cache and rate limits. The web service sleeps after 15 minutes without inbound traffic, which also pauses the worker until the next request.
@@ -137,16 +147,17 @@ A visitor who sends three events with the same visitor ID counts as **one unique
 
 ## Run checks
 
-Use Node.js 22 or later. Start a test stack for the integration test and install the frontend dependencies before running lint and the build.
+Use Node.js 22 or later. Run the integration tests against a dedicated stack with one worker so counter deltas reflect the test traffic. Install the worker and frontend dependencies before running their checks.
 
 ```sh
+npm --prefix analytics-service test
 node --test tests/eventPipeline.e2e.test.mjs
 npm --prefix analytics-dashboard ci
 npm --prefix analytics-dashboard run lint
 npm --prefix analytics-dashboard run build
 ```
 
-The integration test creates two accounts, sends events for the same UTC day, and checks that duplicate deliveries count once and each account sees its own activity. It also checks that multiple events from one visitor count as one visitor. Set `TEST_RABBITMQ_URL` to the management URL to include the dead-letter test. Optional overrides are `TEST_AUTH_URL`, `TEST_INGESTION_URL`, `TEST_REPORT_URL`, `TEST_QUEUE_NAME`, and `TEST_RABBITMQ_CREDENTIALS` in `user:password` format.
+The integration tests check account isolation, visitor totals, report notifications, and the `stored` and `duplicate` counters. Set `TEST_RABBITMQ_URL` to the management URL to include the retry and dead-letter tests. Optional overrides are `TEST_AUTH_URL`, `TEST_INGESTION_URL`, `TEST_REPORT_URL`, `TEST_METRICS_URL`, `TEST_QUEUE_NAME`, and `TEST_RABBITMQ_CREDENTIALS` in `user:password` format.
 
 ## License
 

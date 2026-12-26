@@ -6,7 +6,9 @@ import test from 'node:test';
 const auth = process.env.TEST_AUTH_URL ?? 'http://localhost:5003';
 const ingestion = process.env.TEST_INGESTION_URL ?? 'http://localhost:5001';
 const reporting = process.env.TEST_REPORT_URL ?? 'http://localhost:5004';
+const metricsUrl = process.env.TEST_METRICS_URL ?? 'http://localhost:5002/metrics';
 const rabbitmq = process.env.TEST_RABBITMQ_URL;
+const queue = process.env.TEST_QUEUE_NAME ?? 'analytics_events';
 
 // Apply a timeout to each HTTP call and include the response body in assertion failures.
 async function request(url, options = {}) {
@@ -24,6 +26,36 @@ const post = (url, body, headers) => request(url, {
   headers: { 'Content-Type': 'application/json', ...headers },
   body: JSON.stringify(body),
 });
+
+async function processingCounts() {
+  const response = await fetch(metricsUrl, { signal: AbortSignal.timeout(6_000) });
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  const samples = [...body.matchAll(/^analytics_processing_events_total\{outcome="(\w+)"\} (\d+)$/gm)];
+  return Object.fromEntries(samples.map(([, outcome, count]) => [outcome, Number(count)]));
+}
+
+function rabbitPost(path, body) {
+  const token = Buffer.from(process.env.TEST_RABBITMQ_CREDENTIALS ?? 'guest:guest').toString('base64');
+  return post(`${rabbitmq}/api/${path}`, body, { Authorization: `Basic ${token}` });
+}
+
+async function publishToWorker(messageId, payload) {
+  const result = await rabbitPost('exchanges/%2F/amq.default/publish', {
+    properties: { message_id: messageId },
+    routing_key: queue,
+    payload,
+    payload_encoding: 'string',
+  });
+  assert.equal(result.routed, true);
+}
+
+async function deadLetterHeaders(messageId) {
+  const messages = await rabbitPost(`queues/%2F/${encodeURIComponent(queue + '.dead-letter')}/get`, {
+    count: 100, ackmode: 'ack_requeue_true', encoding: 'auto', truncate: 500,
+  });
+  return messages.find((message) => message.properties.message_id === messageId)?.properties.headers;
+}
 
 // Retry assertions while asynchronous processing catches up, then surface the last failure.
 async function eventually(check) {
@@ -61,6 +93,7 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
   )).data;
 
   const aliceEvent = { eventId, eventType: 'page_view' };
+  const before = await processingCounts();
   // Repeat Alice's delivery and reuse the same ID on Bob's account to test both parts of the unique key.
   await Promise.all([
     send(alice, aliceEvent),
@@ -106,6 +139,9 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
       assert.ok(Date.parse(trace.attempts[0].finishedAt) >= Date.parse(trace.acceptedAt));
     }
   });
+  assert.deepEqual(await processingCounts(), {
+    stored: before.stored + 3, duplicate: before.duplicate + 1, retry: before.retry,
+  });
   await send(alice, aliceEvent);
   await eventually(async () => {
     const duplicates = await traces(alice, 'duplicate');
@@ -115,6 +151,9 @@ test('accounts have isolated totals and duplicate deliveries increment once', as
     ));
   });
   await checkReports();
+  assert.deepEqual(await processingCounts(), {
+    stored: before.stored + 3, duplicate: before.duplicate + 2, retry: before.retry,
+  });
 });
 
 test('report streams notify only the account whose event was committed', async (t) => {
@@ -166,23 +205,30 @@ test('report streams notify only the account whose event was committed', async (
 });
 
 test('invalid broker deliveries are dead-lettered', { skip: !rabbitmq }, async () => {
-  const queue = process.env.TEST_QUEUE_NAME ?? 'analytics_events';
-  const token = Buffer.from(process.env.TEST_RABBITMQ_CREDENTIALS ?? 'guest:guest').toString('base64');
-  const headers = { Authorization: `Basic ${token}` };
   const messageId = randomUUID();
-  const result = await post(`${rabbitmq}/api/exchanges/%2F/amq.default/publish`, {
-    properties: { message_id: messageId },
-    routing_key: queue,
-    payload: '{invalid-json',
-    payload_encoding: 'string',
-  }, headers);
-  assert.equal(result.routed, true);
+  const before = await processingCounts();
+  await publishToWorker(messageId, '{invalid-json');
 
   await eventually(async () => {
-    const messages = await post(`${rabbitmq}/api/queues/%2F/${encodeURIComponent(queue + '.dead-letter')}/get`, {
-      count: 100, ackmode: 'ack_requeue_true', encoding: 'auto', truncate: 500,
-    }, headers);
-    const failed = messages.find((message) => message.properties.message_id === messageId);
-    assert.equal(failed?.properties.headers['x-failure-reason'], 'invalid-event');
+    assert.equal((await deadLetterHeaders(messageId))?.['x-failure-reason'], 'invalid-event');
+  });
+  assert.deepEqual(await processingCounts(), before);
+});
+
+test('failed writes count only confirmed retries until the delivery is dead-lettered', { skip: !rabbitmq }, async () => {
+  const eventId = randomUUID();
+  // JSON accepts this metadata key, but BSON serialization rejects the null byte.
+  const before = await processingCounts();
+  await publishToWorker(eventId, JSON.stringify({
+    eventId, userId: '000000000000000000000001', eventType: 'page_view', 'invalid\0key': true,
+  }));
+
+  await eventually(async () => {
+    const headers = await deadLetterHeaders(eventId);
+    assert.equal(headers?.['x-failure-reason'], 'persistence-error');
+    assert.equal(headers['x-retry-count'], 3);
+  });
+  assert.deepEqual(await processingCounts(), {
+    stored: before.stored, duplicate: before.duplicate, retry: before.retry + 3,
   });
 });
