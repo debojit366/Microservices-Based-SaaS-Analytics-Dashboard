@@ -1,6 +1,24 @@
 import mongoose from 'mongoose';
 import { logger } from './logger.js';
 
+export function writeEventOutcome(event, kind, key, at, details = {}, options = {}) {
+    const userId = event.userId.toLowerCase();
+    const { eventId } = event;
+    return mongoose.connection.collection('eventoutcomes').updateOne(
+        { _id: { userId, eventId, kind, key } },
+        { $setOnInsert: { userId, eventId, kind, at, ...details } },
+        { upsert: true, ...options },
+    );
+}
+
+export async function recordEventOutcome(event, kind, key, at, details) {
+    try {
+        await writeEventOutcome(event, kind, key, at, details, { timeoutMS: 1500 });
+    } catch (error) {
+        logger.warn({ err: error, eventId: event.eventId, kind }, 'Event outcome tracking write failed');
+    }
+}
+
 async function updateTrace(requestId, filter, update) {
     if (!requestId) return;
     try {

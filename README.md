@@ -122,6 +122,12 @@ flowchart LR
 
 Open **Event traces** in the dashboard to see the latest 50 matching tracking requests from the past seven days. Expand a row for the request ID, initial queue wait (publish start to worker receipt), latest processing time, request-to-first-commit latency, and retry or failure details. Duplicate attempts show their check time separately. Filter by status to find queue publish failures and dead-lettered events.
 
+`GET /api/v1/event-recovery` requires an account access token. It reports `failed`, `recovered`, and `recoveryRate` for the rolling seven days ending at `asOf`. Each account and event ID counts once if a publish failure, automatic retry, or dead-letter failure occurred in the window. Recovery requires a new committed store at or after that event's first failure in the window. A duplicate replay alone contributes no recovery. The rate is a fraction, or `null` for an empty cohort. The report uses outcomes captured after rollout.
+
+The dead-letter replay command prints a fresh `replayId` for each confirmed requeue. Worker traces carry the replay ID through automatic retries and record terminal replay outcomes as `stored`, `duplicate`, or `failed`.
+
+Stored outcomes are written in the same MongoDB transaction as the event. Failure tracking writes are best effort so a MongoDB outage can leave gaps in the recovery cohort. The services log those write failures.
+
 The worker's `/metrics` endpoint exposes `analytics_event_processing_latency_seconds`, a histogram from ingestion request receipt to the worker's first MongoDB commit confirmation. The same two server timestamps drive the dashboard. Keep ingestion and worker clocks synchronized with NTP. Requests without a server receipt timestamp and durations that are negative due to clock skew have no latency sample.
 
 Tracing starts with new, validated tracking requests. Filter by event ID to see multiple client requests for the same event and compare their request traces. Rows are account-scoped and expire after seven days.
@@ -188,7 +194,7 @@ npm --prefix analytics-dashboard run lint
 npm --prefix analytics-dashboard run build
 ```
 
-The integration tests check account isolation, visitor totals, report notifications, and the `stored` and `duplicate` counters. Set `TEST_RABBITMQ_URL` to the management URL to include the retry and dead-letter tests. Optional overrides are `TEST_AUTH_URL`, `TEST_INGESTION_URL`, `TEST_REPORT_URL`, `TEST_METRICS_URL`, `TEST_QUEUE_NAME`, and `TEST_RABBITMQ_CREDENTIALS` in `user:password` format.
+The integration tests check account isolation, visitor totals, report notifications, and the `stored` and `duplicate` counters. Set `TEST_RABBITMQ_URL` to the management URL to include the retry and dead-letter tests. Also set `TEST_AMQP_URL` to the broker connection URL to run the recovery test with the replay command. Optional overrides are `TEST_AUTH_URL`, `TEST_INGESTION_URL`, `TEST_REPORT_URL`, `TEST_METRICS_URL`, `TEST_QUEUE_NAME`, and `TEST_RABBITMQ_CREDENTIALS` in `user:password` format.
 
 ## License
 

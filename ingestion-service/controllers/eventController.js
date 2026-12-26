@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { publishEvent } from '../config/eventPublisher.js';
 
-import { writeTrace } from '../config/eventTrace.js';
+import { recordPublishFailure, writeTrace } from '../config/eventTrace.js';
 
 const isIdentifier = (value) =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_:-]{0,127}$/.test(value);
@@ -48,7 +48,11 @@ export async function trackEvent(req, res) {
     req.log.debug({ eventId }, 'Event queued');
     return res.status(202).json({ success: true, eventId, message: 'Event accepted and queued.' });
   } catch (error) {
-    await writeTrace(req.id, { $set: { publishStatus: 'publish_failed', publishStartedAt, publishFailedAt: new Date() } });
+    const publishFailedAt = new Date();
+    await Promise.all([
+      writeTrace(req.id, { $set: { publishStatus: 'publish_failed', publishStartedAt, publishFailedAt } }),
+      recordPublishFailure(String(req.user.userId), eventId, req.id, publishFailedAt),
+    ]);
     req.log.error({ err: error, eventId }, 'Event publish failed');
     return res.status(503).json({ success: false, eventId, error: 'Event queue unavailable' });
   }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 
@@ -8,6 +10,7 @@ const ingestion = process.env.TEST_INGESTION_URL ?? 'http://localhost:5001';
 const reporting = process.env.TEST_REPORT_URL ?? 'http://localhost:5004';
 const metricsUrl = process.env.TEST_METRICS_URL ?? 'http://localhost:5002/metrics';
 const rabbitmq = process.env.TEST_RABBITMQ_URL;
+const amqpUrl = process.env.TEST_AMQP_URL;
 const queue = process.env.TEST_QUEUE_NAME ?? 'analytics_events';
 
 // Apply a timeout to each HTTP call and include the response body in assertion failures.
@@ -44,10 +47,10 @@ function rabbitPost(path, body) {
   return post(`${rabbitmq}/api/${path}`, body, { Authorization: `Basic ${token}` });
 }
 
-async function publishToWorker(messageId, payload, properties) {
+async function publishToWorker(messageId, payload, properties, routingKey = queue) {
   const result = await rabbitPost('exchanges/%2F/amq.default/publish', {
     properties: { message_id: messageId, ...properties },
-    routing_key: queue,
+    routing_key: routingKey,
     payload,
     payload_encoding: 'string',
   });
@@ -354,4 +357,75 @@ test('ingestion exposes tracking request duration by HTTP status', async () => {
     assert.ok(after.get(sumSeries) > (before.get(sumSeries) ?? 0));
   }
   assert.deepEqual(new Map([...after].filter(([series]) => series.startsWith(`${metric}_count`))), expected);
+});
+
+test('recovery counts a stored replay once and preserves duplicate replay outcomes', { skip: !rabbitmq || !amqpUrl }, async () => {
+  const account = await post(`${auth}/api/auth/signup`, {
+    email: `${randomUUID()}@example.test`, password: randomUUID(),
+  });
+  const { userId } = JSON.parse(Buffer.from(account.accessToken.split('.')[1], 'base64url'));
+  const headers = { Authorization: `Bearer ${account.accessToken}` };
+  const recovery = async () => (await request(`${reporting}/api/v1/event-recovery`, { headers })).data;
+  const traces = async (eventId) => (await request(`${reporting}/api/v1/event-traces?eventId=${eventId}`, { headers })).data;
+  assert.equal((await recovery()).recoveryRate, null);
+
+  async function replay(event, requestId) {
+    const messageId = randomUUID();
+    await publishToWorker(messageId, JSON.stringify(event), {
+      correlation_id: requestId,
+      headers: { 'x-failure-reason': 'persistence-error' },
+    }, `${queue}.dead-letter`);
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      'analytics-service/scripts/deadLetters.js', 'replay', '--user-id', userId,
+      '--event-id', event.eventId, '--limit', '1000',
+    ], { env: { ...process.env, RABBITMQ_URL: amqpUrl, QUEUE_NAME: queue }, timeout: 8_000 });
+    const replayId = stdout.match(/with replay ID ([\da-f-]{36})\./)?.[1];
+    assert.ok(replayId, stdout);
+    return replayId;
+  }
+
+  const event = { userId, eventId: randomUUID(), eventType: 'page_view' };
+  // JSON runs through the worker, then BSON serialization fails and triggers a retry.
+  const failedMessageId = randomUUID();
+  await publishToWorker(failedMessageId, JSON.stringify({ ...event, 'invalid\0key': true }), {
+    headers: { 'x-retry-count': 2 },
+  });
+  await eventually(async () => {
+    const result = await recovery();
+    assert.equal(result.failed, 1);
+    assert.equal(result.recovered, 0);
+  });
+  const storedReplayId = await replay(event);
+  await eventually(async () => {
+    const result = await recovery();
+    assert.equal(result.failed, 1);
+    assert.equal(result.recovered, 1);
+    assert.equal(result.recoveryRate, 1);
+  });
+
+  // Use an event with an ingestion request trace to check how a duplicate replay is reported.
+  const existing = { ...event, eventId: randomUUID() };
+  await post(`${ingestion}/api/v1/analytics/track`, existing, { 'x-api-key': account.apiKey });
+  const original = await eventually(async () => {
+    const [trace] = await traces(existing.eventId);
+    assert.equal(trace?.status, 'stored');
+    return trace;
+  });
+  const duplicateReplayId = await replay(existing, original._id);
+  assert.notEqual(duplicateReplayId, storedReplayId);
+  await eventually(async () => {
+    const [trace] = await traces(existing.eventId);
+    const attempt = trace.attempts.at(-1);
+    assert.equal(attempt.replayId, duplicateReplayId);
+    assert.equal(attempt.replayOutcome, 'duplicate');
+    assert.equal(trace.firstCommittedAt, original.firstCommittedAt);
+  });
+  await eventually(async () => assert.equal((await deadLetterHeaders(failedMessageId))?.['x-retry-count'], 3));
+  await publishToWorker(randomUUID(), JSON.stringify({ ...existing, timestamp: 'invalid' }));
+  await eventually(async () => {
+    const result = await recovery();
+    assert.equal(result.failed, 2);
+    assert.equal(result.recovered, 1);
+    assert.equal(result.recoveryRate, 0.5);
+  });
 });

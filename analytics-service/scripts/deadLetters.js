@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import amqp from 'amqplib';
 
@@ -24,7 +24,7 @@ function describeMessage(message) {
   };
 }
 
-async function replayMessage(channel, queue, message) {
+async function replayMessage(channel, queue, message, replayId) {
   // This channel has one publish in flight. An unroutable mandatory message is
   // returned before the publish confirm, so check both before removing the original.
   let returned = false;
@@ -41,6 +41,7 @@ async function replayMessage(channel, queue, message) {
         correlationId: message.properties.correlationId,
         headers: {
           'x-retry-count': 0,
+          'x-replay-id': replayId,
           ...(serverReceivedAt && { 'x-server-received-at': serverReceivedAt }),
         },
       }, (error) => error ? reject(error) : resolve());
@@ -104,8 +105,9 @@ async function main() {
         throw new Error(`Event ${eventId} is marked ${details.reason}. Only persistence failures can be replayed by this command.`);
       }
 
-      await replayMessage(channel, queue, message);
-      console.log(`Requeued event ${eventId} for account ${userId} to ${queue}.`);
+      const replayId = randomUUID();
+      await replayMessage(channel, queue, message, replayId);
+      console.log(`Requeued event ${eventId} for account ${userId} to ${queue} with replay ID ${replayId}.`);
       return;
     }
 

@@ -17,7 +17,7 @@ http://:{$PORT:10000} {
 		reverse_proxy 127.0.0.1:5004
 	}
 
-	@reports path /api/v1/reports /api/v1/event-traces
+	@reports path /api/v1/reports /api/v1/event-traces /api/v1/event-recovery
 	handle @reports {
 		header Cache-Control "no-store"
 		reverse_proxy 127.0.0.1:5004

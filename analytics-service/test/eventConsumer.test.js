@@ -17,6 +17,8 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
   connection.close = async () => connection.emit('close');
   t.mock.method(amqp, 'connect', async () => connection);
   t.mock.method(Event.db, 'transaction', async () => {});
+  const updateOne = t.mock.fn(async () => {});
+  t.mock.method(Event.db, 'collection', () => ({ updateOne }));
   const debug = t.mock.method(logger, 'debug');
   const warn = t.mock.method(logger, 'warn');
   const error = t.mock.method(logger, 'error');
@@ -74,6 +76,10 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
   assert.equal(retryHeaders['x-server-received-at'], serverReceivedAt);
   await checkMetrics({ stored: 0, duplicate: 0, retry: 1 });
   checkLog(warn, 'retry', 1);
+  const [retryFilter] = updateOne.mock.calls[0].arguments;
+  assert.equal(retryFilter._id.kind, 'retrying');
+  assert.equal(retryFilter._id.userId, retryMessage.userId);
+  assert.equal(retryFilter._id.eventId, retryMessage.eventId);
 
   await processDelivery(retryHeaders);
   await checkMetrics({ stored: 1, duplicate: 0, retry: 1 }, 1);
@@ -83,12 +89,16 @@ test('each worker delivery increments and logs only its own outcome', { timeout:
     code: 11000, keyPattern: { userId: 1, eventId: 1 },
   });
   Event.db.transaction.mock.mockImplementationOnce(async () => { throw duplicateError; });
-  await processDelivery(retryHeaders);
+  await processDelivery({ ...retryHeaders, 'x-replay-id': 'replay-1' });
   await checkMetrics({ stored: 1, duplicate: 1, retry: 1 }, 1);
   checkLog(debug, 'duplicate', 1);
+  const [replayFilter, replayUpdate] = updateOne.mock.calls.at(-1).arguments;
+  assert.equal(replayFilter._id.key, 'replay-1');
+  assert.equal(replayUpdate.$setOnInsert.outcome, 'duplicate');
 
   Event.db.transaction.mock.mockImplementationOnce(async () => { throw transientError; });
-  await processDelivery({ 'x-retry-count': 3 });
+  await processDelivery({ 'x-retry-count': 3, 'x-replay-id': 'replay-2' });
+  assert.equal(updateOne.mock.calls.at(-1).arguments[1].$setOnInsert.outcome, 'failed');
   await processDelivery({}, '{invalid-json');
   await checkMetrics({ stored: 1, duplicate: 1, retry: 1 }, 1);
 
